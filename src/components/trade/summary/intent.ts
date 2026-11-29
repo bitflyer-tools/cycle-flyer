@@ -8,6 +8,7 @@ import {parsePriceAlertLevel, PriceAlertLevel} from "../priceAlert";
 
 export interface Actions {
     onCollateralLoaded$: Stream<number>;
+    onDisconnected$: Stream<null>;
     onExecutionBatch$: Stream<Execution[]>;
     onPriceAlertSet$: Stream<PriceAlertLevel>;
     onPriceAlertDismissed$: Stream<null>;
@@ -30,6 +31,7 @@ export const intent = (sources: Sources): Actions => {
     const onPriceAlertDismissed$ = dom.select(".dismiss-price-alert").events("click").mapTo(null);
 
     return {
+        onDisconnected$: sources.socket.connected$.filter((connected) => !connected).mapTo(null),
         onExecutionBatch$: sources.socket.executionBatch$,
         onPriceAlertDismissed$,
         onPriceAlertSet$,

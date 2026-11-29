@@ -22,15 +22,17 @@ secret in **Setting** again to save them through the OS credential store.
 
 ## An order shows "Unconfirmed" or "Unconfirmed (timed out)" in the history
 
-This status means the app could not confirm whether bitFlyer accepted the
-request: the network call to submit, cancel, or close the position failed or
-timed out before a definitive response arrived. Unlike "✗" (the request was
-rejected) or "○" (the request succeeded), "Unconfirmed" means the order may or
-may not have been placed, modified, or canceled on bitFlyer's side. "(timed
-out)" marks a request that passed bitFlyer's write deadline without a
-response. Check your open orders and positions on bitFlyer directly (for
-example on the bitFlyer web client) before retrying, to avoid sending a
-duplicate order.
+The history shows "Unconfirmed" when the app cannot confirm whether bitFlyer
+accepted the request. A network failure can cause this, and an order submission
+can also show "Unconfirmed" after an HTTP 200 response that lacks a usable
+acceptance ID. For example, an empty JSON object (`{}`) in a limit-order
+response is missing the required `child_order_acceptance_id`.
+
+The history shows "Unconfirmed (timed out)" when Cycle Flyer's own HTTP request
+deadline expires before the order request completes. In either case, bitFlyer
+may already have acted on the request. Check your open orders and positions on
+bitFlyer directly (for example, on the bitFlyer web client) before retrying to
+avoid sending a duplicate order.
 
 ## An order was rejected — where is the reason?
 
