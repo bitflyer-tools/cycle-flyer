@@ -609,6 +609,7 @@ for (const [category, name] of [["limit-order", "Limit"], ["cancel-orders", "Can
                 order.respondTo({ url: "https://api.bitflyer.jp/v1/me/getorders", category: "orders", _namespace: ["trade"] })
                     .succeed([{ side: "BUY", size: 0.1, price: 100 }]);
                 order.clearOrders();
+                order.respondTo(order.clearLists[0]).succeed([]);
             } else {
                 order.buy("limit");
             }
