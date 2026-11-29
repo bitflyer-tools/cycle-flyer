@@ -38,7 +38,8 @@ npm run build
 ```
 
 Run `npm run format -- --write` to format GitHub Actions and Dependabot YAML
-and the hand-written JSON configuration files.
+and the hand-written JSON configuration files, as well as the Electron main
+process, preload, and build and packaging scripts.
 
 For packaging changes, run `npm run make` to build installers or archives for
 your platform under `out/make/`.
