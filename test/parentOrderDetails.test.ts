@@ -235,6 +235,33 @@ Object.entries(matchingEvents).forEach(([key, event]) => {
         trade.respond(trade.requests[4], detail("a", 200));
         deepStrictEqual(prices(), [200, 300]);
     });
+
+    test(`invalidates stop markers by ${key} before the reconnect list arrives`, (t) => {
+        const trade = setup(t);
+        const state = observeState(t, trade.actions, trade.cancellations$);
+        const prices = () => flattenStopOrders(state().parentStopOrders).map(({price}) => price);
+        const detail = (parent_order_id: string, trigger_price: number) => ({
+            parent_order_id,
+            parameters: [{condition_type: "STOP", side: "SELL", size: 0.1, trigger_price}],
+        });
+
+        trade.list(["a", "b"]);
+        trade.respond(trade.requests[0], detail("a", 110));
+        trade.respond(trade.requests[1], detail("b", 300));
+        trade.reconnect.shamefullySendNext(null);
+        deepStrictEqual(prices(), [110, 300]);
+
+        trade.events.shamefullySendNext(event as ParentOrderEvent);
+        deepStrictEqual(prices(), [300]);
+        trade.list(["a", "b"]);
+        deepStrictEqual(trade.requestedIds(), ["a", "b", "a", "b"]);
+        trade.fail(trade.requests[2]);
+        deepStrictEqual(prices(), [300]);
+
+        trade.list(["a", "b"]);
+        trade.respond(trade.requests[4], detail("a", 200));
+        deepStrictEqual(prices(), [200, 300]);
+    });
 });
 
 [false, true].forEach((reverse) => {
