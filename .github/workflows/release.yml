@@ -64,6 +64,10 @@ jobs:
       - name: Make
         run: npm run make
 
+      - name: Verify packaged ASAR integrity
+        if: runner.os == 'macOS' || runner.os == 'Windows'
+        run: node test/packaged-asar.mjs
+
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

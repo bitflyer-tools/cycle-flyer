@@ -39,6 +39,91 @@ const accountCategories = ['orders', 'parent-orders', 'positions'];
 const otherAccountCategories = ['orders', 'positions'];
 const initialCategories = [...accountCategories, 'collateral', 'status', 'board'];
 
+test('Account polls bound pending signatures, discard expired results and resume after settlement', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const headers = { 'ACCESS-KEY': 'test-key' };
+  const categories = ['orders', 'positions', 'collateral'];
+  const paths = ['/v1/me/getchildorders', '/v1/me/getpositions', '/v1/me/getcollateral'];
+  const payloads = {
+    orders: [{ side: 'BUY', price: 100, outstanding_size: 1 }],
+    positions: [{ side: 'BUY', price: 100, size: 1 }],
+    collateral: { collateral: 100 },
+    status: { health: 'NORMAL', state: 'RUNNING' },
+  };
+  const attempts = new Map();
+  const finishSigning = [];
+  const dispatched = [];
+  let stalled = true;
+  const renderer = loadComponents({
+    setTimeout, clearTimeout, URL,
+    window: { bitFlyerCredentials: {
+      hasCredentials: async () => true,
+      signRest: (_method, path) => {
+        const endpoint = path.split('?')[0];
+        if (!paths.includes(endpoint)) return Promise.resolve(headers);
+        attempts.set(endpoint, (attempts.get(endpoint) ?? 0) + 1);
+        return stalled ? new Promise((resolve) => finishSigning.push(resolve)) : Promise.resolve(headers);
+      },
+    } },
+    require: (id) => id === '@cycle/http/lib/cjs/http-driver' ? {
+      createResponse$: (request) => Stream.of({ request, text: '[]' }),
+      optionsToSuperagent: (request) => ({
+        timeout() { return this; },
+        end(callback) {
+          dispatched.push(request.category);
+          callback(null, { request, text: JSON.stringify(payloads[request.category]) });
+        },
+      }),
+    } : require(id),
+  });
+  await renderer.initializeCredentials();
+  const requests$ = Stream.create();
+  const HTTP = renderer.makeSignedHTTPDriver()(requests$);
+  const idle = Stream.never();
+  const socket = { childOrderEvent$: idle, executionBatch$: idle, parentOrderEvent$: idle, reconnect$: idle };
+  const actions = renderer.trade_intent({ HTTP, socket });
+  const initial = new Map();
+  const unsigned = new Set();
+  const updates = { orders: [], positions: [], collateral: [] };
+  const subscriptions = [
+    renderer.unsignedRequests$.subscribe({ next: (request) => unsigned.add(request) }),
+    actions.onOrdersLoaded$.subscribe({ next: (orders) => updates.orders.push(orders[0].price) }),
+    actions.onPositionsLoaded$.subscribe({ next: ({ position }) => updates.positions.push(position.price) }),
+    renderer.pollResponse(HTTP.select('collateral'), (value) => value.collateral)
+      .subscribe({ next: (value) => updates.collateral.push(value) }),
+    Stream.merge(renderer.trade_request(actions), renderer.summary_request()).subscribe({ next: (request) => {
+      if (!initial.has(request.category)) initial.set(request.category, request);
+      requests$.shamefullySendNext(request);
+    } }),
+  ];
+  t.after(() => subscriptions.forEach((subscription) => subscription.unsubscribe()));
+  const tick = async (ms) => { t.mock.timers.tick(ms); await flush(); };
+  const signCounts = () => paths.map((path) => attempts.get(path));
+  const accountDispatches = () => dispatched.filter((category) => categories.includes(category)).sort();
+
+  await flush();
+  await tick(14999);
+  assert.deepEqual(signCounts(), [1, 1, 1]);
+  assert.ok(categories.every((category) => !unsigned.has(initial.get(category))));
+  await tick(1);
+  assert.ok(categories.every((category) => unsigned.has(initial.get(category))));
+
+  for (let elapsed = 15000; elapsed < 60000; elapsed += 5000) await tick(5000);
+  assert.deepEqual(signCounts(), [1, 1, 1]);
+  assert.deepEqual(accountDispatches(), []);
+
+  stalled = false;
+  finishSigning.forEach((resolve) => resolve(headers));
+  await flush();
+  assert.deepEqual(accountDispatches(), []);
+  await tick(10000);
+  await tick(5000);
+  assert.deepEqual(signCounts(), [2, 2, 2]);
+  assert.deepEqual(accountDispatches(), ['collateral', 'orders', 'positions']);
+  assert.deepEqual(updates, { orders: [100], positions: [100], collateral: [100] });
+});
+
 for (const stalledPage of ['first', 'continuation']) {
   test(`Trade recovers from stalled signing on the ${stalledPage} parent-order page`, async (t) => {
     t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
@@ -172,10 +257,6 @@ for (const [label, makeRequest] of signingDeadlineRequests) {
     assert.equal(unsigned[0], stalled);
     assert.deepEqual(dispatched, []);
 
-    finishSigning(headers);
-    await flush();
-    assert.deepEqual(dispatched, []);
-
     const retry = makeRequest(renderer);
     requests$.shamefullySendNext(retry);
     await flush();
@@ -183,6 +264,11 @@ for (const [label, makeRequest] of signingDeadlineRequests) {
     assert.equal(dispatched.length, 1);
     assert.equal(dispatched[0].url, retry.url);
     assert.equal(dispatched[0].headers['ACCESS-KEY'], headers['ACCESS-KEY']);
+
+    finishSigning(headers);
+    await flush();
+    assert.equal(dispatched.length, 1);
+    assert.equal(unsigned.length, 1);
   });
 }
 
