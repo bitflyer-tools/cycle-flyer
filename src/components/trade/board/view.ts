@@ -1,7 +1,9 @@
 import {button, div, span, VNode} from "@cycle/dom";
 import Stream from "xstream";
+import dropRepeats from "xstream/extra/dropRepeats";
 import {BoardOrder} from "../../../models/boardOrder";
 import {Order} from "../../../models/order";
+import {Position} from "../../../models/position";
 import {StopOrder} from "../../../models/stopOrder";
 import {ceilBy, floorBy} from "../../../util";
 import {throttleLatest} from "../throttleLatest";
@@ -12,11 +14,26 @@ export const view = (state$: Stream<State>) => {
     const stopTotals = memoizeMarkerTotals(true);
 
     return state$
+        .map(({ board, boardRevision, groupedSize, orders, stopOrders, position }) => ({
+            board,
+            boardRevision,
+            groupedSize,
+            orders: orderTotals(orders, groupedSize),
+            stops: stopTotals(stopOrders, groupedSize),
+            positionSide: position.side,
+            positionPrice: positionBucket(position, groupedSize),
+        }))
+        .compose(dropRepeats((previous, next) =>
+            previous.board === next.board
+            && previous.boardRevision === next.boardRevision
+            && previous.groupedSize === next.groupedSize
+            && previous.positionSide === next.positionSide
+            && Object.is(previous.positionPrice, next.positionPrice)
+            && sameMarkerTotals(previous.orders, next.orders)
+            && sameMarkerTotals(previous.stops, next.stops)))
         .compose((updates$) => throttleLatest(updates$, 100))
         .map((state) => {
-            const orders = orderTotals(state.orders, state.groupedSize);
-            const stops = stopTotals(state.stopOrders, state.groupedSize);
-
+            const { orders, stops } = state;
             return div(".board", [
                 div(".board-header", [
                     span("Group"),
@@ -58,16 +75,18 @@ const barStyle = (size: number): object => {
     return { width: `${width}%` };
 };
 
-const myPosition = (state: State, order: BoardOrder, side: "BUY" | "SELL"): VNode | null => {
-    if (state.position.side !== side) { return null; }
-    const price = state.position.displayPrice;
-    if (side === "SELL") {
-        if (price === 0 || ceilBy(price, state.groupedSize) !== order.price) { return null; }
-    } else {
-        if (price === 0 || floorBy(price, state.groupedSize) !== order.price) { return null; }
-    }
-    return span(".my-position", "💰");
+const positionBucket = (position: Position, groupedSize: number): number | undefined => {
+    const price = position.displayPrice;
+    if (price === 0) { return undefined; }
+    return position.side === "SELL" ? ceilBy(price, groupedSize) : floorBy(price, groupedSize);
 };
+
+const myPosition = (
+    state: { positionSide: string; positionPrice: number | undefined },
+    order: BoardOrder,
+    side: "BUY" | "SELL",
+): VNode | null =>
+    state.positionSide === side && state.positionPrice === order.price ? span(".my-position", "💰") : null;
 
 const marker = (selector: string, total: number | undefined): VNode | null =>
     total === undefined ? null : span(selector, total.toString());
@@ -75,7 +94,7 @@ const marker = (selector: string, total: number | undefined): VNode | null =>
 const memoizeMarkerTotals = (isStop: boolean) => {
     let previousOrders: ReadonlyArray<Order | StopOrder> | undefined;
     let previousGroupedSize: number | undefined;
-    let totals: ReturnType<typeof groupMarkerTotals>;
+    let totals: MarkerTotals;
 
     return (orders: ReadonlyArray<Order | StopOrder>, groupedSize: number) => {
         if (orders !== previousOrders || groupedSize !== previousGroupedSize) {
@@ -86,6 +105,19 @@ const memoizeMarkerTotals = (isStop: boolean) => {
         return totals;
     };
 };
+
+const sameMarkerTotals = (previous: MarkerTotals, next: MarkerTotals): boolean =>
+    previous === next || (sameBuckets(previous.asks, next.asks) && sameBuckets(previous.bids, next.bids));
+
+const sameBuckets = (previous: Map<number, number>, next: Map<number, number>): boolean => {
+    if (previous.size !== next.size) { return false; }
+    for (const [price, size] of previous) {
+        if (!Object.is(size, next.get(price))) { return false; }
+    }
+    return true;
+};
+
+type MarkerTotals = ReturnType<typeof groupMarkerTotals>;
 
 const groupMarkerTotals = (orders: ReadonlyArray<Order | StopOrder>, groupedSize: number, isStop: boolean) => {
     const asks = new Map<number, number>();
