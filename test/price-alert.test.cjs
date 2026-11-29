@@ -24,6 +24,8 @@ function setup(t) {
     const submit$ = Stream.create();
     const dismiss$ = Stream.create();
     const executionBatch$ = Stream.create();
+    const connected$ = Stream.createWithMemory();
+    connected$.shamefullySendNext(true);
     const history$ = Stream.createWithMemory();
     history$.shamefullySendNext({ pathname: "/" });
     const state$ = Stream.createWithMemory();
@@ -42,7 +44,7 @@ function setup(t) {
         socket: {
             board$: Stream.never(),
             childOrderEvent$: Stream.never(),
-            connected$: Stream.of(true),
+            connected$,
             executionBatch$,
             parentOrderEvent$: Stream.never(),
             reconnect$: Stream.never(),
@@ -67,6 +69,7 @@ function setup(t) {
         get currentPrice() { return state.trade.currentPrice; },
         get alert() { return state.trade.summaryComponentState.priceAlert; },
         get summary() { return state.trade.summaryComponentState; },
+        connect: (connected) => connected$.shamefullySendNext(connected),
         dismiss: () => dismiss$.shamefullySendNext({}),
         execute: (...prices) => executionBatch$.shamefullySendNext(prices.map((price) => ({ price, side: "BUY" }))),
         navigate: (pathname) => history$.shamefullySendNext({ pathname }),
@@ -147,6 +150,36 @@ test("a downward alert ignores the first execution and the opposite crossing", (
     trade.dismiss();
     trade.execute(97);
     assert.equal(trade.alert, null);
+    assert.deepEqual(trade.sounds, ["price-alert"]);
+    assert.deepEqual(trade.notifications, ["price-alert"]);
+});
+
+test("a feed disconnect resets the execution baseline and keeps the alert armed", (t) => {
+    const trade = setup(t);
+    trade.execute(10_000_000);
+    trade.set(10_100_000, "up");
+    const armed = trade.alert;
+
+    trade.connect(false);
+    assert.equal(trade.currentPrice, null);
+    assert.equal(trade.alert, armed);
+
+    trade.connect(true);
+    trade.execute(10_200_000);
+    assert.equal(trade.currentPrice, 10_200_000);
+    assert.equal(trade.alert, armed);
+    assert.deepEqual(trade.sounds, []);
+    assert.deepEqual(trade.notifications, []);
+
+    trade.execute(10_000_000);
+    assert.equal(trade.alert, armed);
+    trade.execute(10_100_000);
+    const triggered = trade.alert;
+    assert.equal(triggered.status, "triggered");
+    assert.equal(triggered.price, 10_100_000);
+
+    trade.execute(10_000_000, 10_200_000);
+    assert.equal(trade.alert, triggered);
     assert.deepEqual(trade.sounds, ["price-alert"]);
     assert.deepEqual(trade.notifications, ["price-alert"]);
 });

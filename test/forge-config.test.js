@@ -48,12 +48,13 @@ test('keeps the existing packager and maker configuration', () => {
   ]);
 });
 
-test('disables the runAsNode, Node CLI inspect, and NODE_OPTIONS fuses and loads only from the asar', () => {
+test('disables Node startup options and requires validated app.asar loading', () => {
   const { config, FuseV1Options, FusesPlugin } = loadConfig();
   const [fuses] = config.plugins;
   assert.ok(fuses instanceof FusesPlugin);
   assert.equal(fuses.config[FuseV1Options.RunAsNode], false);
   assert.equal(fuses.config[FuseV1Options.EnableNodeOptionsEnvironmentVariable], false);
   assert.equal(fuses.config[FuseV1Options.EnableNodeCliInspectArguments], false);
+  assert.equal(fuses.config[FuseV1Options.EnableEmbeddedAsarIntegrityValidation], true);
   assert.equal(fuses.config[FuseV1Options.OnlyLoadAppFromAsar], true);
 });
