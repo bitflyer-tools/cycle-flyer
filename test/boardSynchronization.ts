@@ -3,12 +3,39 @@ import {strict as assert} from "node:assert";
 import {test} from "node:test";
 import Stream from "xstream";
 import {State} from "../src/components/trade/board";
+import {model} from "../src/components/trade/board/model";
 import {request as pollBoard} from "../src/components/trade/board/request";
 import {synchronizeBoard} from "../src/components/trade/board/synchronizeBoard";
 import {Board, BoardLevels} from "../src/models/board";
 import {BoardOrder} from "../src/models/boardOrder";
 import {Execution} from "../src/models/execution";
 import {estimateMarketFills} from "../src/models/marketFill";
+
+test("isolates live updates between boards initialized before a snapshot", () => {
+    const first = setup();
+    const second = setup();
+    assert.deepEqual([first.asks(), first.bids(), second.asks(), second.bids()], [[], [], [], []]);
+
+    first.update(100, 1);
+    assert.deepEqual(first.asks(), [[100, 1]]);
+    assert.equal(first.revision(), 1);
+    assert.deepEqual(second.asks(), []);
+    assert.equal(second.revision(), undefined);
+    assert.notEqual(first.board(), second.board());
+
+    const third = setup();
+    assert.deepEqual([third.asks(), third.bids()], [[], []]);
+    assert.equal(third.revision(), undefined);
+});
+
+test("keeps existing board state during model initialization", () => {
+    const existing = setup(Stream.never());
+    existing.update(100, 1);
+    const initialized = setup(Stream.never(), existing.state());
+
+    assert.equal(initialized.state(), existing.state());
+    assert.equal(initialized.board(), existing.board());
+});
 
 test("requests snapshots for the initial socket state, disconnect, and reconnect", async (t) => {
     t.mock.timers.enable({ apis: ["setInterval"] });
@@ -326,16 +353,24 @@ test("keeps the last valid board and replays deltas after malformed snapshots", 
     assert.deepEqual(asks(), [[101, 2], [102, 3]]);
 });
 
-const setup = (connected$ = Stream.of(true)) => {
+const setup = (connected$ = Stream.of(true), initialState?: State) => {
     const updates$ = Stream.create<BoardLevels>();
     const responses$$ = Stream.create<Stream<Response>>();
     const executions$ = Stream.create<Execution[]>();
-    let state = { board: new Board({ asks: [], bids: [] }) } as State;
-    synchronizeBoard(updates$, responses$$, executions$, connected$).addListener({
+    let state = initialState!;
+    const boardReducer$ = synchronizeBoard(updates$, responses$$, executions$, connected$);
+    model({
+        onClickAsk$: Stream.never(),
+        onClickBid$: Stream.never(),
+        onClickGroupSizePlusButton$: Stream.never(),
+        onClickGroupSizeMinusButton$: Stream.never(),
+        onGroupSizeLoaded$: Stream.never(),
+    }, boardReducer$).addListener({
         next: (reduce) => { state = reduce(state) as State; },
     });
 
     return {
+        state: () => state,
         board: () => state.board,
         asks: () => state.board.asks.map(({price, size}) => [price, size]),
         bids: () => state.board.bids.map(({price, size}) => [price, size]),
