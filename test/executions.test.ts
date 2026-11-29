@@ -54,9 +54,13 @@ async function setup(t: TestContext, credentials = true, origin?: string) {
 
     let current!: State;
     let dom: VNode;
+    let renders = 0;
     const requests: RequestOptions[] = [];
     const subscriptions = [
-        sinks.DOM.subscribe({ next: (value) => { dom = value; } }),
+        sinks.DOM.subscribe({ next: (value) => {
+            dom = value;
+            renders++;
+        } }),
         sinks.state.subscribe({ next: (reducer) => {
             current = reducer(current)!;
             state$.shamefullySendNext(current);
@@ -88,6 +92,7 @@ async function setup(t: TestContext, credentials = true, origin?: string) {
             dom.children?.find((child): child is VNode => typeof child === "object" && child.sel === selector)
                 ?.data?.props?.disabled,
         get state() { return current; },
+        get renders() { return renders; },
         get dom() { return JSON.stringify(dom); },
         get tableRows() {
             const scroll = dom.children?.find((child) => typeof child === "object" && child?.sel === "div.executions-scroll") as VNode;
@@ -203,6 +208,36 @@ test("loads on demand, appends older fills and replaces the list on refresh", as
     panel.page([]);
     assert.deepEqual(panel.state.rows, []);
     assert.match(panel.dom, /No executions found/);
+});
+
+test("renders once per loading transition when executions stay empty", async (t) => {
+    const panel = await setup(t);
+    const initialRenders = panel.renders;
+
+    panel.refresh();
+    assert.match(panel.dom, /Loading executions/);
+    assert.equal(panel.renders, initialRenders + 1);
+
+    panel.page([]);
+    assert.match(panel.dom, /No executions found/);
+    assert.equal(panel.renders, initialRenders + 2);
+});
+
+test("starts the next populated page at the top after clearing scrolled executions", async (t) => {
+    const panel = await setup(t);
+    const rows = Array.from({ length: 40 }, (_, index) => execution(40 - index));
+    panel.refresh();
+    panel.page(rows);
+    panel.scroll(20 * 28);
+    assert.ok(!panel.tableRows.some(({ key }) => key === 40));
+
+    panel.refresh();
+    panel.page([]);
+    assert.match(panel.dom, /No executions found/);
+
+    panel.refresh();
+    panel.page(rows);
+    assert.equal(panel.tableRows[1].key, 40);
 });
 
 test("windows 5,000 retained fills across the scroll range and only formats mounted fills while loading", async (t) => {
