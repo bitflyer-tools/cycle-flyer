@@ -561,7 +561,9 @@ for (const [category, entries] of disconnectedOrders) {
     });
 }
 
-for (const [statusCode, expectedStatus] of [[400, "failed"], [200, "unconfirmed"]] as const) {
+for (const [statusCode, expectedStatus] of [
+    [400, "failed"], [200, "unconfirmed"], [408, "unconfirmed"], [504, "unconfirmed"],
+] as const) {
     test(`records a malformed HTTP ${statusCode} order response as ${expectedStatus}`, { timeout: 5_000 }, async (t) => {
         const server = createServer((request, response) => {
             request.resume();
@@ -581,6 +583,7 @@ for (const [statusCode, expectedStatus] of [[400, "failed"], [200, "unconfirmed"
         await order.waitForHistoryCount(1);
 
         equal(order.state.isOrdering, false);
+        equal(order.requests.length, 1);
         deepEqual(order.sounds, ["failure"]);
         deepEqual(order.histories.map(({ name, status }) => [name, status]), [["Market", expectedStatus]]);
     });
@@ -749,6 +752,8 @@ for (const [outcome, status] of [
     ["succeed", "success"],
     ["reject", "failed"],
     ["disconnect", "unconfirmed"],
+    [408, "unconfirmed"],
+    [504, "unconfirmed"],
 ] as const) {
     test(`reconciles Clear Orders after it settles in Settings (${outcome})`, async (t) => {
         const order = setup(t, "0.01", { apis: [] });
@@ -771,13 +776,15 @@ for (const [outcome, status] of [
         await flush();
         parentList.succeed(parentOrders);
         deepEqual(order.requests.map(({ category }) => category), ["cancel-orders", "cancel-parent-order"]);
-        order.requests.forEach((request) => order.respondTo(request)[outcome]());
+        const pending = order.requests.map((request) => order.respondTo(request));
+        pending.forEach((response) => typeof outcome === "number" ? response.reject(outcome) : response[outcome]());
 
         const pollsBeforeReturn = order.polls.length;
         order.navigate("/");
         await flush();
         equal(order.polls.slice(pollsBeforeReturn).some(({ category }) => category === "orders"), true);
         const succeeded = outcome === "succeed";
+        equal(order.requests.length, 2);
         equal(order.state.isOrdering, false);
         equal(order.clearOrdersDisabled, succeeded);
         deepEqual(order.tradeState.orders.map(({ price }) => price), succeeded ? [] : [100]);

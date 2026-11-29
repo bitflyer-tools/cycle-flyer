@@ -5,6 +5,7 @@ import dropRepeats from "xstream/extra/dropRepeats";
 import flattenConcurrently from "xstream/extra/flattenConcurrently";
 import {credentialsChanging$} from "../../credentials";
 import {AccountRequest} from "../../drivers/httpDriver";
+import type {NotificationEvent} from "../../drivers/notificationDriver";
 import {Sound} from "../../drivers/soundDriver";
 import {cancelParentOrder} from "../../http";
 import {prependOrderHistories} from "../../models/orderHistory";
@@ -21,6 +22,7 @@ export interface OrderSubmissionState {
     orderRequests$: Stream<RequestInput | null>;
     reducer$: Stream<Reducer<State>>;
     sound$: Stream<Sound>;
+    notification$: Stream<NotificationEvent>;
     submit: (batch: OrderRequestBatch) => void;
 }
 
@@ -105,6 +107,10 @@ export const createOrderSubmissionState = (http: HTTPSource): OrderSubmissionSta
         orderOutcomeReducer$,
         resetAccountReducer$,
     ) as Stream<Reducer<State>>;
+    const notification$ = orderOutcome$.map<NotificationEvent>((outcome) => ({
+        operation: "parentOrderId" in outcome ? "cancellation" : "submission",
+        status: outcome.status,
+    }));
     const sound$ = orderOutcome$.map((outcome): Sound => outcome.status === "success" ? "success" : "failure");
 
     // Keep every stage hot forever, independent of whether Trade (or Root) currently has a
@@ -118,6 +124,7 @@ export const createOrderSubmissionState = (http: HTTPSource): OrderSubmissionSta
         orderRequests$: Stream.merge(orderRequests$, clearPages.requests$),
         reducer$,
         sound$,
+        notification$,
         submit: (batch) => submissionBatchSignal$.shamefullySendNext(batch),
     };
 };
