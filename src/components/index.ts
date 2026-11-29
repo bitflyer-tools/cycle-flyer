@@ -8,6 +8,7 @@ import type {RouteMatcherReturn} from "cyclic-router/lib/interfaces";
 import Stream from "xstream";
 import dropRepeats from "xstream/extra/dropRepeats";
 import {SocketIOSource} from "../drivers/socketIODriver";
+import type {NotificationEvent} from "../drivers/notificationDriver";
 import {Sound} from "../drivers/soundDriver";
 import {Setting} from "./setting";
 import {Trade, type State as TradeState} from "./trade";
@@ -28,7 +29,7 @@ export interface Sinks {
     state: Stream<Reducer<any>>;
     router: Stream<any>;
     storage: Stream<StorageRequest>;
-    notification?: Stream<Sound>;
+    notification?: Stream<NotificationEvent>;
     sound?: Stream<Sound>;
 }
 
@@ -92,7 +93,7 @@ export const Root = (sources: Sources): Sinks => {
         ),
         notification: Stream.merge(
             routes$.map((sinks: Sinks) => sinks.notification || Stream.never()).flatten(),
-            orderSubmission.sound$,
+            orderSubmission.notification$,
         ),
         router: routes$.map((sinks: Sinks) => sinks.router).flatten(),
         sound: Stream.merge(
