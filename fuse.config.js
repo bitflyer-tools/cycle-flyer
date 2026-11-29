@@ -20,7 +20,7 @@ const stylusPlugin = (compress) => ({
         stylus(source)
           .set('filename', args.path)
           .set('compress', compress)
-          .render((err, css) => err ? reject(err) : resolve(css));
+          .render((err, css) => (err ? reject(err) : resolve(css)));
       });
       return { contents: css, loader: 'css' };
     });
