@@ -3,12 +3,11 @@ import {MemoryStream, Stream} from "xstream";
 import flattenConcurrently from "xstream/extra/flattenConcurrently";
 import {AccountRequest, isCurrentAccountRequest, isWriteDeadlineError} from "../../../drivers/httpDriver";
 import {TwapSliceRequest} from "../../../http";
-import {createOrderHistory, OrderHistory} from "../../../models/orderHistory";
+import {createOrderHistory, OrderHistory, OrderStatus} from "../../../models/orderHistory";
 import {AcceptanceIdField, hasOrderAcceptanceId, orderRejectionReason} from "./rejection";
 
 type HTTPResponse$ = MemoryStream<Response> & ResponseStream;
 
-type OrderStatus = "success" | "failed" | "unconfirmed";
 type OutcomeDetails = { status: OrderStatus } & Pick<OrderHistory, "rejectionReason" | "timedOut">;
 
 export interface OrderOutcome {
