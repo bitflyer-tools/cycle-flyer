@@ -9,10 +9,16 @@ export const stopOrdersOf = (parentOrder: any): StopOrder[] =>
         .filter((parameter: any) => parameter.condition_type === "STOP" || parameter.condition_type === "STOP_LIMIT")
         .map((parameter: any) => new StopOrder(parameter));
 
-export const putParentOrder = (parentStopOrders: ParentStopOrders, parentOrder: any): ParentStopOrders =>
-    Object.prototype.hasOwnProperty.call(parentStopOrders, parentOrder.parent_order_id)
-        ? { ...parentStopOrders, [parentOrder.parent_order_id]: stopOrdersOf(parentOrder) }
-        : parentStopOrders;
+export const putParentOrders = (parentStopOrders: ParentStopOrders, parentOrders: { parent_order_id: string }[]): ParentStopOrders => {
+    let updated: ParentStopOrders | undefined;
+    parentOrders.forEach((order) => {
+        const id = order.parent_order_id;
+        if (!Object.prototype.hasOwnProperty.call(parentStopOrders, id)) { return; }
+        updated ??= { ...parentStopOrders };
+        updated[id] = stopOrdersOf(order);
+    });
+    return updated ?? parentStopOrders;
+};
 
 export const retainActive = (parentStopOrders: ParentStopOrders, activeParentOrders: { parent_order_id: string }[]): ParentStopOrders => {
     const retained: ParentStopOrders = Object.create(null);

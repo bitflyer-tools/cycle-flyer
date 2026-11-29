@@ -3,7 +3,7 @@ import Stream from "xstream";
 import {Execution, isExecutionPrice} from "../../models/execution";
 import {Order} from "../../models/order";
 import {createOrderHistory, prependOrderHistory} from "../../models/orderHistory";
-import {putParentOrder, retainActive} from "../../models/parentStopOrders";
+import {putParentOrders, retainActive} from "../../models/parentStopOrders";
 import {Position} from "../../models/position";
 import {State} from "./index";
 import {Actions} from "./intent";
@@ -62,10 +62,12 @@ export const model = (actions: Actions, connected$ = Stream.never<boolean>()): S
             };
         });
 
-    const parentOrderReducer$ = actions.onParentOrderLoaded$
-        .map((parentOrder) => (state: State) => state.canceledParentOrderIds?.has(parentOrder.parent_order_id)
-            ? state
-            : { ...state, parentStopOrders: putParentOrder(state.parentStopOrders, parentOrder) });
+    const parentOrderDetailsReducer$ = actions.onParentOrderDetailsLoaded$
+        .map((details) => (state: State) => {
+            const parentStopOrders = putParentOrders(state.parentStopOrders,
+                details.filter(({ parent_order_id }) => !state.canceledParentOrderIds?.has(parent_order_id)));
+            return parentStopOrders === state.parentStopOrders ? state : { ...state, parentStopOrders };
+        });
 
     return Stream.merge(
         defaultReducer$,
@@ -74,7 +76,7 @@ export const model = (actions: Actions, connected$ = Stream.never<boolean>()): S
         myExecutionReducer$,
         ordersReducer$,
         positionReducer$,
-        parentOrderReducer$,
+        parentOrderDetailsReducer$,
         parentOrdersReducer$,
     ) as Stream<Reducer<State>>;
 };

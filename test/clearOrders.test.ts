@@ -1,10 +1,12 @@
 import {RequestOptions} from "@cycle/http";
 import {deepStrictEqual, strictEqual} from "node:assert/strict";
 import {before, test} from "node:test";
+import {setTimeout as delay} from "node:timers/promises";
 import Stream from "xstream";
 import {State as TradeState} from "../src/components/trade";
 import {cancellationReducer} from "../src/components/trade/cancellation";
 import {intent as tradeIntent} from "../src/components/trade/intent";
+import {parentOrderDetailBatchMs} from "../src/components/trade/parentOrderDetails";
 import {model as tradeModel} from "../src/components/trade/model";
 import {request as tradeRequest} from "../src/components/trade/request";
 import {State} from "../src/components/trade/order";
@@ -106,17 +108,18 @@ test("Concurrent parent cancellations leave failed orders visible", () => {
     strictEqual(JSON.parse(requests[3].send).parent_order_id, "JCO-pending-detail");
 });
 
-test("A late parent detail response cannot restore a canceled stop", () => {
+test("A queued parent detail response cannot restore a canceled stop", async () => {
     const {sendParentDetail, parentResponses, requests, state} = clearOrders(["JCO-canceled"]);
+    sendParentDetail("JCO-canceled", 100);
     parentResponses.shamefullySendNext(cancellationResponse(requests[1]));
     const canceledState = state();
 
-    sendParentDetail("JCO-canceled", 100);
+    await delay(parentOrderDetailBatchMs);
 
     strictEqual(state(), canceledState);
 });
 
-test("A late active list and its details cannot restore a canceled stop", () => {
+test("A late active list and its details cannot restore a canceled stop", async () => {
     const {sendParentDetail, lists, parentResponses, requests, state} = clearOrders(["JCO-canceled", "JCO-active"]);
     const pendingList$ = Object.assign(Stream.create<unknown>(), { request: { credentialVersion: currentCredentialVersion()! } });
     lists.shamefullySendNext(pendingList$);
@@ -129,6 +132,7 @@ test("A late active list and its details cannot restore a canceled stop", () => 
     ]) });
     sendParentDetail("JCO-canceled", 100);
     sendParentDetail("JCO-new", 300);
+    await delay(parentOrderDetailBatchMs);
 
     deepStrictEqual(Object.keys(state().parentStopOrders), ["JCO-active", "JCO-new"]);
     deepStrictEqual(flattenStopOrders(state().parentStopOrders).map(({price}) => price), [200, 300]);

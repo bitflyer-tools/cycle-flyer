@@ -1,5 +1,5 @@
 import {HTTPSource, RequestOptions} from "@cycle/http";
-import Stream from "xstream";
+import Stream, {Listener} from "xstream";
 import concat from "xstream/extra/concat";
 import flattenConcurrently from "xstream/extra/flattenConcurrently";
 import {credentialsChanging$, currentCredentialVersion, hasApiCredentials} from "../../credentials";
@@ -26,8 +26,16 @@ type DetailRequest = AccountRequest & { parentOrderDetailRequestId?: symbol };
 
 interface DetailUpdate {
     requests?: RequestOptions[];
-    detail?: ActiveParentOrder;
+    detail?: QueuedDetail;
 }
+
+interface QueuedDetail {
+    order: ActiveParentOrder;
+    entry: ActiveDetail;
+    request: DetailRequest;
+}
+
+export const parentOrderDetailBatchMs = 25;
 
 const detailTimeoutMs = 15000;
 const detailExpired = Symbol();
@@ -90,7 +98,7 @@ export const parentOrderDetails = (
         if (entry !== previous.entry) { return { requests: load(id, entry) }; }
         if (!detail || detail.parent_order_id !== id) { return {}; }
         entry.loaded = true;
-        return { detail };
+        return { detail: { order: detail, entry, request } };
     };
 
     const responses$ = http.select("parent-order")
@@ -120,9 +128,42 @@ export const parentOrderDetails = (
         responses$,
     );
     return {
-        loaded$: updates$.map(({ detail }) => Stream.fromArray(detail ? [detail] : [])).flatten(),
+        loaded$: batchDetails(updates$, ({ order, entry, request }) =>
+            active.get(order.parent_order_id) === entry && isCurrentAccountRequest(request)),
         requests$: updates$.map(({ requests }) => Stream.fromArray(requests || [])).flatten(),
     };
+};
+
+const batchDetails = (updates$: Stream<DetailUpdate>, isCurrent: (detail: QueuedDetail) => boolean) => {
+    let queued: QueuedDetail[] = [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let listener: Listener<DetailUpdate>;
+    return Stream.create<ActiveParentOrder[]>({
+        start(output) {
+            const flush = () => {
+                timer = undefined;
+                const batch = queued.filter(isCurrent).map(({ order }) => order);
+                queued = [];
+                if (batch.length) { output.next(batch); }
+            };
+            listener = {
+                next({ detail }) {
+                    if (!detail) { return; }
+                    queued.push(detail);
+                    timer ??= setTimeout(flush, parentOrderDetailBatchMs);
+                },
+                error: (error) => output.error(error),
+                complete: () => output.complete(),
+            };
+            updates$.addListener(listener);
+        },
+        stop() {
+            if (timer !== undefined) { clearTimeout(timer); }
+            timer = undefined;
+            queued = [];
+            updates$.removeListener(listener);
+        },
+    });
 };
 
 const decodeDetail = (text: string): ActiveParentOrder | undefined => {
