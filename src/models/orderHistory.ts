@@ -1,3 +1,5 @@
+export type OrderStatus = "success" | "failed" | "unconfirmed";
+
 export interface OrderHistory {
     createdAt: Date;
     description: string;

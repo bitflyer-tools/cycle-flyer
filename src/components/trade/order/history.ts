@@ -3,12 +3,11 @@ import {MemoryStream, Stream} from "xstream";
 import flattenConcurrently from "xstream/extra/flattenConcurrently";
 import {AccountRequest, isCurrentAccountRequest, isWriteDeadlineError} from "../../../drivers/httpDriver";
 import {TwapSliceRequest} from "../../../http";
-import {createOrderHistory, OrderHistory} from "../../../models/orderHistory";
+import {createOrderHistory, OrderHistory, OrderStatus} from "../../../models/orderHistory";
 import {AcceptanceIdField, hasOrderAcceptanceId, orderRejectionReason} from "./rejection";
 
 type HTTPResponse$ = MemoryStream<Response> & ResponseStream;
 
-type OrderStatus = "success" | "failed" | "unconfirmed";
 type OutcomeDetails = { status: OrderStatus } & Pick<OrderHistory, "rejectionReason" | "timedOut">;
 
 export interface OrderOutcome {
@@ -89,10 +88,13 @@ const createOutcome = (
         .map((response) => responseDetails(response, acceptanceIdField))
         .replaceError((error) => {
             if (isWriteDeadlineError(error)) return Stream.of<OutcomeDetails>({ status: "unconfirmed", timedOut: true });
+            const statusCode = error?.response?.status ?? error?.status ?? error?.statusCode;
+            if (statusCode === 408 || (statusCode >= 500 && statusCode < 600)) {
+                return Stream.of<OutcomeDetails>({ status: "unconfirmed" });
+            }
             const rejectionReason = orderRejectionReason(error?.response);
             if (rejectionReason) return Stream.of<OutcomeDetails>({ status: "failed", rejectionReason });
-            const statusCode = error?.response?.status ?? error?.status ?? error?.statusCode;
-            const hasDefinitiveHTTPError = statusCode >= 400 && statusCode < 500 && statusCode !== 408;
+            const hasDefinitiveHTTPError = statusCode >= 400 && statusCode < 500;
             const isClosePosition = (stream$.request as { closePositionSize?: number }).closePositionSize !== undefined;
             return Stream.of<OutcomeDetails>({ status: !isClosePosition && hasDefinitiveHTTPError ? "failed" : "unconfirmed" });
         })
