@@ -77,3 +77,26 @@ jobs:
           sudo chown root:root out/cycle-flyer-smoke/chrome-sandbox
           sudo chmod 4755 out/cycle-flyer-smoke/chrome-sandbox
           xvfb-run -a node test/packaged-renderer.js out/cycle-flyer-smoke/cycle-flyer
+
+  packaged-asar:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Package
+        run: npm run package
+
+      - name: Verify packaged ASAR integrity
+        run: node test/packaged-asar.mjs
