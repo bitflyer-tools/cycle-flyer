@@ -240,7 +240,10 @@ test("preserves a stop marker after malformed details and installs the retried d
                 if (markers !== projections[projections.length - 1]) { projections.push(markers); }
             },
         });
-        t.after(() => subscription.unsubscribe());
+        t.after(async () => {
+            subscription.unsubscribe();
+            await delay(30);
+        });
 
         trade.list(["a", "b"]);
         deepStrictEqual(state!.parentStopOrders, { a: [] as StopOrder[], b: [] as StopOrder[] });
@@ -509,7 +512,10 @@ const observeState = (t: { after: (cleanup: () => void) => void }, actions: Retu
                       cancellations$: Stream<CancellationOutcome>) => {
     let state: State | undefined;
     const subscription = Stream.merge(model(actions), cancellations$.map(cancellationReducer)).subscribe({ next: (reducer) => { state = reducer(state); } });
-    t.after(() => subscription.unsubscribe());
+    t.after(async () => {
+        subscription.unsubscribe();
+        await delay(30);
+    });
     return () => state!;
 };
 
@@ -543,9 +549,11 @@ const setup = (t: TestContext) => {
         if (input.category === "parent-orders-page") { pageRequests.push(input); }
     } });
     const details = actions.onParentOrderDetailsLoaded$.subscribe({ next: (batch) => loaded.push(...batch) });
-    t.after(() => {
+    t.after(async () => {
         sink.unsubscribe();
         details.unsubscribe();
+        // Let xstream finish deferred unsubscriptions before the timer mocks reset.
+        await delay(30);
     });
 
     const requestedId = (input: RequestOptions) => new URL(input.url).searchParams.get("parent_order_id")!;
