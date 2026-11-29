@@ -50,9 +50,13 @@ async function setup(t: TestContext, credentials = true, origin?: string) {
 
     let current!: State;
     let dom: VNode;
+    let renders = 0;
     const requests: RequestOptions[] = [];
     const subscriptions = [
-        sinks.DOM.subscribe({ next: (value) => { dom = value; } }),
+        sinks.DOM.subscribe({ next: (value) => {
+            dom = value;
+            renders++;
+        } }),
         sinks.state.subscribe({ next: (reducer) => {
             current = reducer(current)!;
             state$.shamefullySendNext(current);
@@ -84,6 +88,7 @@ async function setup(t: TestContext, credentials = true, origin?: string) {
             dom.children?.find((child): child is VNode => typeof child === "object" && child.sel === selector)
                 ?.data?.props?.disabled,
         get state() { return current; },
+        get renders() { return renders; },
         get dom() { return JSON.stringify(dom); },
         get tableRows() {
             const scroll = dom.children?.find((child) => typeof child === "object" && child?.sel === "div.executions-scroll") as VNode;
@@ -201,6 +206,36 @@ test("loads on demand, appends older fills and replaces the list on refresh", as
     assert.match(panel.dom, /No executions found/);
 });
 
+test("renders once per loading transition when executions stay empty", async (t) => {
+    const panel = await setup(t);
+    const initialRenders = panel.renders;
+
+    panel.refresh();
+    assert.match(panel.dom, /Loading executions/);
+    assert.equal(panel.renders, initialRenders + 1);
+
+    panel.page([]);
+    assert.match(panel.dom, /No executions found/);
+    assert.equal(panel.renders, initialRenders + 2);
+});
+
+test("starts the next populated page at the top after clearing scrolled executions", async (t) => {
+    const panel = await setup(t);
+    const rows = Array.from({ length: 40 }, (_, index) => execution(40 - index));
+    panel.refresh();
+    panel.page(rows);
+    panel.scroll(20 * 28);
+    assert.ok(!panel.tableRows.some(({ key }) => key === 40));
+
+    panel.refresh();
+    panel.page([]);
+    assert.match(panel.dom, /No executions found/);
+
+    panel.refresh();
+    panel.page(rows);
+    assert.equal(panel.tableRows[1].key, 40);
+});
+
 test("windows 5,000 retained fills across the scroll range and only formats mounted fills while loading", async (t) => {
     const panel = await setup(t);
     const total = 5000;
@@ -278,6 +313,25 @@ test("serializes rows to CSV with a header row and escaped fields", () => {
         "Exchange time,Side,Price (JPY),Size (BTC-CFD),Order acceptance ID",
         "2025-03-22T09:57:40.397,BUY,12000000,1e-8,JRF20250322-095740-000001",
         "2025-03-22T09:57:40.397,SELL,12000000,1e-8,\"JRF,\"\"2025\"\"\"",
+        "",
+    ].join("\r\n"));
+});
+
+test("exports formula-leading execution text as literal CSV cells", () => {
+    const rows: Execution[] = [
+        { ...execution(1), exec_date: "=1+1", side: "+2", price: -12000000, child_order_acceptance_id: "-3" },
+        { ...execution(2), exec_date: '=SUM(1,2)', side: '@SUM("2")', child_order_acceptance_id: "  +1\r\n2" },
+        { ...execution(3), exec_date: "\tdate", side: "\rBUY", child_order_acceptance_id: "\norder" },
+        { ...execution(4), exec_date: "＝1", side: "＋2", child_order_acceptance_id: "－3" },
+        { ...execution(5), side: "＠SUM(1)", child_order_acceptance_id: " JRF-2025" },
+    ];
+    assert.equal(toCsv(rows), [
+        "Exchange time,Side,Price (JPY),Size (BTC-CFD),Order acceptance ID",
+        "'=1+1,'+2,-12000000,1e-8,'-3",
+        `"'=SUM(1,2)","'@SUM(""2"")",12000000,1e-8,"'  +1\r\n2"`,
+        `'\tdate,"'\rBUY",12000000,1e-8,"'\norder"`,
+        "'＝1,'＋2,12000000,1e-8,'－3",
+        "2025-03-22T09:57:40.397,'＠SUM(1),12000000,1e-8, JRF-2025",
         "",
     ].join("\r\n"));
 });

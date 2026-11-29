@@ -2,6 +2,7 @@ import {MainDOMSource} from "@cycle/dom";
 import {HTTPSource, Response} from "@cycle/http";
 import {Reducer, StateSource} from "@cycle/state";
 import Stream from "xstream";
+import dropRepeats from "xstream/extra/dropRepeats";
 import sampleCombine from "xstream/extra/sampleCombine";
 import {currentCredentialVersion} from "../../../credentials";
 import {AccountRequest, isCurrentAccountRequest, unsignedRequests$} from "../../../drivers/httpDriver";
@@ -78,7 +79,7 @@ export const ExecutionsComponent = ({DOM, HTTP, state}: Sources) => {
         DOM.select(".executions-scroll").events("scroll", { passive: true })
             .map((event) => (event.target as HTMLElement).scrollTop),
         state.stream.filter(({ rows }) => rows.length === 0).mapTo(0),
-    ).startWith(0);
+    ).startWith(0).compose(dropRepeats());
 
     DOM.select(".export-executions-csv").events("click")
         .compose(sampleCombine(state.stream))
@@ -130,10 +131,14 @@ const readPage = (response: Response): Execution[] => {
 
 export const toCsv = (rows: Execution[]): string => {
     const lines = [executionColumns, ...rows.map((row) => [
-        row.exec_date, row.side, String(row.price), String(row.size), row.child_order_acceptance_id,
+        literalCsvText(row.exec_date), literalCsvText(row.side), String(row.price), String(row.size),
+        literalCsvText(row.child_order_acceptance_id),
     ])];
     return lines.map((line) => line.map(csvField).join(",")).join("\r\n") + "\r\n";
 };
+
+const literalCsvText = (value: string): string =>
+    /^(?:[\t\r\n]|\s*[=+@＝＋－＠-])/.test(value) ? "'" + value : value;
 
 const csvField = (value: string): string =>
     /[",\r\n]/.test(value) ? `"${value.replace(/"/g, "\"\"")}"` : value;

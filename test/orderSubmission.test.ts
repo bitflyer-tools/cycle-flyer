@@ -5,7 +5,7 @@ import {StateSource} from "@cycle/state";
 import {StorageRequest} from "@cycle/storage";
 import {routerify} from "cyclic-router";
 import {deepEqual, doesNotMatch, equal, match} from "node:assert/strict";
-import {once} from "node:events";
+import {EventEmitter, once} from "node:events";
 import {createServer} from "node:http";
 import {test, TestContext} from "node:test";
 import {setImmediate as flush} from "node:timers/promises";
@@ -87,6 +87,24 @@ test("shows a clear-orders signing error after returning from Settings", async (
     equal(order.state.isOrdering, false);
     equal(order.signingAlert?.text,
         "Could not sign the request to clear orders. Check your bitFlyer credentials in Settings.");
+});
+
+test("releases market order clicks on each Trade exit and settles submitted orders in Settings", async (t) => {
+    const order = setup(t, "0.01", { apis: [] });
+    for (let roundTrip = 0; roundTrip < 3; roundTrip++) {
+        const stopped = order.waitForMarketBuyStop();
+        order.navigate("/setting");
+        await stopped;
+        order.navigate("/");
+    }
+
+    order.buy("market");
+    deepEqual(order.requests.map(({ category }) => category), ["market-order"]);
+    const pending = order.respondTo(order.requests[0]);
+    order.navigate("/setting");
+    pending.succeed();
+    deepEqual(order.histories.map(({ status }) => status), ["success"]);
+    deepEqual(order.sounds, ["success"]);
 });
 
 for (const type of ["stop", "ifdoco"] as const) {
@@ -412,6 +430,7 @@ for (const [category, name, field, otherField] of [
         ["HTML", "<html>Bad gateway</html>"],
         ["malformed JSON", "{"],
         ["a missing ID", "{}"],
+        ["a message without a negative status", JSON.stringify({ status: 0, error_message: "Not a rejection" })],
         ["the other endpoint's ID", JSON.stringify({ [otherField]: acceptanceId })],
         ["a blank ID", JSON.stringify({ [field]: "   " })],
         ["a numeric ID", JSON.stringify({ [field]: 42 })],
@@ -422,6 +441,7 @@ for (const [category, name, field, otherField] of [
             order.respondTo(order.requests[0]).respondOK(body);
 
             deepEqual(order.histories.map(({ name, status }) => [name, status]), [[name, "unconfirmed"]]);
+            deepEqual(order.historyRows.map((row) => findNode(row, "span.rejection-reason")), [undefined]);
             deepEqual(order.sounds, ["failure"]);
             equal(order.state.isOrdering, false);
         });
@@ -432,7 +452,11 @@ for (const [category, name, field, otherField] of [
         order.buy(category);
         order.respondTo(order.requests[0]).succeed({ status: -1, error_message: "Order rejected" });
 
-        deepEqual(order.histories.map(({ name, status }) => [name, status]), [[name, "failed"]]);
+        deepEqual(order.histories.map(({ name, status, rejectionReason }) => [name, status, rejectionReason]),
+            [[name, "failed", "Order rejected"]]);
+        const [row] = order.historyRows;
+        equal(findNode(row, "span.failed")?.text, "✗");
+        equal(findNode(row, "span.rejection-reason")?.text, "Order rejected");
         deepEqual(order.sounds, ["failure"]);
     });
 }
@@ -615,6 +639,7 @@ test("records a rejected limit order and permits a retry", (t) => {
         description: "BUY / 0.03 / 900",
         name: "Limit",
         status: "failed",
+        rejectionReason: "Order rejected",
     }]);
 
     order.buy("limit");
@@ -710,10 +735,32 @@ for (const [outcome, status] of [
         deepEqual(order.histories.map(({ description, status }) => [description, status]), [
             ["Parent order JCO-stop", status], ["All child orders", status],
         ]);
+        const reason = outcome === "reject" ? "Order rejected" : undefined;
+        deepEqual(order.histories.map(({ rejectionReason }) => rejectionReason), [reason, reason]);
+        deepEqual(order.historyRows.map((row) => findNode(row, "span.rejection-reason")?.text), [reason, reason]);
+        if (outcome === "reject") {
+            deepEqual(order.historyRows.map((row) => findNode(row, "span.failed")?.text), ["✗", "✗"]);
+        }
         const sound = succeeded ? "success" : "failure";
         deepEqual(order.sounds, [sound, sound]);
     });
 }
+
+test("sets the limit price one group inside a clicked ask or bid", async (t) => {
+    const order = setup(t);
+    await Promise.resolve();
+    order.respondTo(order.boardRequest!).succeed({
+        asks: [{ price: 100251, size: 0.02 }],
+        bids: [{ price: 99849, size: 0.02 }],
+    });
+    t.mock.timers.tick(100);
+
+    order.clickBookRow("ask");
+    equal(order.limitPrice, 100200);
+
+    order.clickBookRow("bid");
+    equal(order.limitPrice, 99900);
+});
 
 test("coalesces synchronized market depth scans and immediately refreshes on size or synchronization changes", async (t) => {
     await saveCredentials(null);
@@ -1535,10 +1582,11 @@ function setup(t: TestContext, width = "0.01", options: {
         }
     });
 
+    const marketBuyEvents = new EventEmitter();
     const buy$ = {
         ifdoco: Stream.create<null>(),
         limit: Stream.create<null>(),
-        market: Stream.create<null>(),
+        market: Stream.create<null>({ start() {}, stop: () => marketBuyEvents.emit("stop") }),
         stop: Stream.create<null>(),
     };
     const sizeInput$ = Stream.create<{ target: { value: string } }>();
@@ -1555,6 +1603,10 @@ function setup(t: TestContext, width = "0.01", options: {
     const sellStop$ = Stream.create<null>();
     const sellIFDOCO$ = Stream.create<null>();
     const board$ = Stream.create<BoardLevels>();
+    const bookClick$ = {
+        ask: Stream.create<{ currentTarget: { dataset: { price: string } } }>(),
+        bid: Stream.create<{ currentTarget: { dataset: { price: string } } }>(),
+    };
     const connected$ = Stream.createWithMemory<boolean>();
     connected$.shamefullySendNext(true);
     const refreshExecutions$ = Stream.create<null>();
@@ -1572,6 +1624,8 @@ function setup(t: TestContext, width = "0.01", options: {
     history$.shamefullySendNext({ pathname: "/" });
     const orderEvents = {
         ...Object.fromEntries(Object.entries(settingInputs).map(([name, input]) => [`#${name}-input`, { input }])),
+        ".ask": { click: bookClick$.ask },
+        ".bid": { click: bookClick$.bid },
         ".refresh-executions": { click: refreshExecutions$ },
         "#price-input": { input: priceInput$ },
         "#size-input": { input: sizeInput$ },
@@ -1666,6 +1720,12 @@ function setup(t: TestContext, width = "0.01", options: {
 
     return {
         get boardRequest() { return boardRequest; },
+        clickBookRow(side: keyof typeof bookClick$) {
+            const price = findNode(vNode, `div.${side}`)?.data?.dataset?.price;
+            bookClick$[side].shamefullySendNext({ currentTarget: { dataset: { price: String(price) } } });
+        },
+        get limitPrice() { return findNode(vNode, "input#price-input")?.data?.attrs?.value; },
+        waitForMarketBuyStop: () => once(marketBuyEvents, "stop", { signal: AbortSignal.timeout(1000) }),
         buy: (category: keyof typeof buy$) => buy$[category].shamefullySendNext(null),
         buyTWAP: () => buyTWAP$.shamefullySendNext(null),
         clearPosition: () => clearPosition$.shamefullySendNext(null),
@@ -1692,6 +1752,7 @@ function setup(t: TestContext, width = "0.01", options: {
         enterTriggerPrice: (value: string) => triggerInput$.shamefullySendNext({ target: { value } }),
         get executions() { return state!.trade!.executionsComponentState!; },
         get histories() { return state!.trade!.histories; },
+        get historyRows() { return (findNode(vNode, "ul.histories")?.children ?? []) as VNode[]; },
         waitForHistoryCount: (count: number) => new Promise<void>((resolve) => {
             const subscription = state$.filter(({ trade }) => trade?.histories.length === count)
                 .take(1).subscribe({ next: () => resolve() });

@@ -9,7 +9,10 @@ const { createCredentialStore } = require('./credentials');
 const windows = new Set();
 
 const registerCredentialHandlers = () => {
-  const store = createCredentialStore(path.join(app.getPath('userData'), 'bitflyer-credentials.enc'), safeStorage);
+  const store = createCredentialStore(
+    path.join(app.getPath('userData'), 'bitflyer-credentials.enc'),
+    safeStorage,
+  );
   const handlers = {
     'credentials:has-credentials': store.hasCredentials,
     'credentials:migrate': store.migrate,
@@ -19,7 +22,11 @@ const registerCredentialHandlers = () => {
   };
   Object.entries(handlers).forEach(([channel, handler]) => {
     ipcMain.handle(channel, (event, ...args) => {
-      if (!windows.has(event.sender) || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
+      if (
+        !windows.has(event.sender) ||
+        !event.senderFrame ||
+        event.senderFrame !== event.sender.mainFrame
+      ) {
         throw new Error('Invalid credential request sender.');
       }
       return handler(...args);
@@ -36,7 +43,7 @@ const createWindow = () => {
       nodeIntegration: false,
       sandbox: true,
       preload: path.join(__dirname, 'preload.js'),
-    }
+    },
   });
 
   const contents = win.webContents;

@@ -53,6 +53,26 @@ const withCredentialFile = (t) => {
   return path.join(directory, 'credentials.enc');
 };
 
+test('uses FX_BTC_JPY in every order and cancellation query and body', () => {
+  const renderer = createRenderer(new Map());
+  const requests = [
+    renderer.marketOrder(0.01, 'BUY'),
+    renderer.limitOrder(5000000, 0.01, 'BUY'),
+    renderer.twapSliceOrder(0.01, 'BUY', Symbol()),
+    renderer.ifdocoOrder(5100000, 4900000, 0.01, 'BUY'),
+    renderer.stopOrder(4900000, 0.01, 'SELL'),
+    renderer.cancelOrders(),
+    renderer.cancelParentOrder('JCO-stop'),
+  ];
+
+  requests.forEach(({ category, url, send }) => {
+    assert.equal(new URL(url).searchParams.get('product_code'), 'FX_BTC_JPY', category);
+    const body = JSON.parse(send);
+    const entries = body.parameters ?? [body];
+    entries.forEach(({ product_code }) => assert.equal(product_code, 'FX_BTC_JPY', category));
+  });
+});
+
 test('Electron stores the encrypted pair, reloads it and signs both protocols', (t) => {
   const file = withCredentialFile(t);
   const encrypted = Buffer.from('mock ciphertext');
