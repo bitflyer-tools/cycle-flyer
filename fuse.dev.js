@@ -1,33 +1,8 @@
 const esbuild = require('esbuild');
-const fs = require('fs');
-const stylus = require('stylus');
-
-const stylusPlugin = {
-  name: 'stylus',
-  setup(build) {
-    build.onLoad({ filter: /\.styl$/ }, async (args) => {
-      const source = await fs.promises.readFile(args.path, 'utf8');
-      const css = await new Promise((resolve, reject) => {
-        stylus(source)
-          .set('filename', args.path)
-          .set('compress', false)
-          .render((err, css) => err ? reject(err) : resolve(css));
-      });
-      return { contents: css, loader: 'css' };
-    });
-  },
-};
+const rendererOptions = require('./fuse.config');
 
 const startDevServer = async () => {
-  const ctx = await esbuild.context({
-    entryPoints: ['src/index.ts'],
-    bundle: true,
-    outfile: 'public/index.js',
-    sourcemap: true,
-    target: ['es2015'],
-    platform: 'browser',
-    plugins: [stylusPlugin],
-  });
+  const ctx = await esbuild.context(rendererOptions(false));
 
   await ctx.watch();
   console.log('Watching for changes...');
