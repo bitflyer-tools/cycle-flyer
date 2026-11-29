@@ -67,6 +67,7 @@ export const authorizeRequest = async (request: RequestInput | null): Promise<Re
 };
 
 const signingDeadlineMs = 15_000;
+const signingDeadlineReadCategories = new Set(["parent-orders", "parent-orders-page", "executions"]);
 const requestDeadlineMs = 10_000;
 const pollDeadlineMs = 15_000;
 const accountPollCategories = new Set(["orders", "positions", "collateral"]);
@@ -85,15 +86,14 @@ export const isWriteDeadlineError = (error: any): boolean =>
     error?.code === "ECONNABORTED" && error.errno === "ETIME";
 
 const signRequest = (method: string, path: string, body: string, category?: string) => {
-    if (method.toUpperCase() === "GET") {
-        if (category && accountPollCategories.has(category)) {
-            return signAccountPoll(category, method, path, body);
-        }
-        if (category === "parent-orders" || category === "parent-orders-page") {
-            return signWithDeadline(signRest(method, path, body));
-        }
+    const normalizedMethod = method.toUpperCase();
+    if (normalizedMethod === "GET" && category && accountPollCategories.has(category)) {
+        return signAccountPoll(category, method, path, body);
     }
-    return signRest(method, path, body);
+    const signature = signRest(method, path, body);
+    return normalizedMethod === "POST" || signingDeadlineReadCategories.has(category ?? "")
+        ? signWithDeadline(signature)
+        : signature;
 };
 
 const signAccountPoll = (category: string, method: string, path: string, body: string) => {

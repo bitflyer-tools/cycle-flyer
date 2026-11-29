@@ -18,7 +18,7 @@ const { outputFiles } = buildSync({
       'export { pollResponse } from "./src/components/trade/pollResponse";',
       'export { authorizeRequest, makeHTTPDriver, makeSignedHTTPDriver, unsignedRequests$ } from "./src/drivers/httpDriver";',
       'export { saveCredentials, currentCredentialVersion, initializeCredentials } from "./src/credentials";',
-      'export { cancelOrders, getParentOrder, marketOrder, parentOrdersPageSize } from "./src/http";',
+      'export { cancelOrders, cancelParentOrder, getExecutions, getParentOrder, limitOrder, parentOrdersPageSize, twapSliceOrder } from "./src/http";',
     ).join('\n'),
     resolveDir: path.join(__dirname, '..'),
   },
@@ -200,7 +200,79 @@ for (const stalledPage of ['first', 'continuation']) {
   });
 }
 
-test('Other authenticated requests can finish signing after the parent-order list deadline', async (t) => {
+const signingDeadlineRequests = [
+  ['limit order', (renderer) => renderer.limitOrder(50000, 0.01, 'BUY')],
+  ['child-order cancellation', (renderer) => renderer.cancelOrders()],
+  ['parent-order cancellation', (renderer) => renderer.cancelParentOrder('parent')],
+  ['TWAP slice', (renderer) => renderer.twapSliceOrder(0.01, 'BUY', Symbol('schedule'))],
+  ['execution history', (renderer) => renderer.getExecutions()],
+  ['older execution page', (renderer) => renderer.getExecutions(50)],
+];
+
+for (const [label, makeRequest] of signingDeadlineRequests) {
+  test(`Expires stalled signing for ${label} and dispatches only the retry`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    const headers = { 'ACCESS-KEY': 'test-key' };
+    const dispatched = [];
+    const unsigned = [];
+    let finishSigning;
+    const renderer = loadComponents({
+      setTimeout, clearTimeout,
+      window: { bitFlyerCredentials: {
+        hasCredentials: async () => true,
+        signRest: () => finishSigning ? Promise.resolve(headers)
+          : new Promise((resolve) => { finishSigning = resolve; }),
+      } },
+      require: (id) => id === '@cycle/http/lib/cjs/http-driver' ? {
+        optionsToSuperagent: (request) => ({
+          timeout() { return this; },
+          end(callback) {
+            dispatched.push(request);
+            callback(null, { text: '[]' });
+          },
+        }),
+      } : require(id),
+    });
+    await renderer.initializeCredentials();
+    const requests$ = Stream.create();
+    renderer.makeSignedHTTPDriver()(requests$);
+    const failures = renderer.unsignedRequests$.subscribe({ next: (request) => unsigned.push(request) });
+    t.after(() => failures.unsubscribe());
+
+    await flush();
+    const stalled = makeRequest(renderer);
+    assert.ok(stalled);
+    requests$.shamefullySendNext(stalled);
+    await flush();
+    assert.equal(typeof finishSigning, 'function');
+    t.mock.timers.tick(14999);
+    await flush();
+    assert.deepEqual(unsigned, []);
+    assert.deepEqual(dispatched, []);
+
+    t.mock.timers.tick(1);
+    await flush();
+    assert.equal(unsigned.length, 1);
+    assert.equal(unsigned[0], stalled);
+    assert.deepEqual(dispatched, []);
+
+    const retry = makeRequest(renderer);
+    requests$.shamefullySendNext(retry);
+    await flush();
+    assert.equal(unsigned.length, 1);
+    assert.equal(dispatched.length, 1);
+    assert.equal(dispatched[0].url, retry.url);
+    assert.equal(dispatched[0].headers['ACCESS-KEY'], headers['ACCESS-KEY']);
+
+    finishSigning(headers);
+    await flush();
+    assert.equal(dispatched.length, 1);
+    assert.equal(unsigned.length, 1);
+  });
+}
+
+test('Parent-order details can finish signing after the parent-order list deadline', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const headers = { 'ACCESS-KEY': 'test-key' };
   let finishSigning;
@@ -213,16 +285,14 @@ test('Other authenticated requests can finish signing after the parent-order lis
     } },
   });
   await renderer.initializeCredentials();
-  const requests = [renderer.marketOrder(0.01, 'BUY'), renderer.cancelOrders(), renderer.getParentOrder('detail')];
-  const authorized = Promise.all(requests.map(renderer.authorizeRequest));
+  const request = renderer.getParentOrder('detail');
+  const authorized = renderer.authorizeRequest(request);
   t.mock.timers.tick(15000);
   await new Promise((resolve) => setImmediate(resolve));
   finishSigning(headers);
-  const results = await authorized;
-  results.forEach((request, index) => {
-    assert.equal(request.url, requests[index].url);
-    assert.equal(request.headers['ACCESS-KEY'], headers['ACCESS-KEY']);
-  });
+  const result = await authorized;
+  assert.equal(result.url, request.url);
+  assert.equal(result.headers['ACCESS-KEY'], headers['ACCESS-KEY']);
 });
 
 for (const [key, secret] of [['', ''], ['key', ''], ['', 'secret'], ['key', 'secret']]) {
