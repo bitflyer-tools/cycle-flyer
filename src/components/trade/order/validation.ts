@@ -1,10 +1,10 @@
 import {currentCredentialVersion} from "../../../credentials";
-import {defaultAccountType, isValidOrderSize as meetsOrderSizeLimit, maximumOrderSizeByAccountType} from "../../../models/order";
+import {isValidOrderSize as meetsOrderSizeLimit} from "../../../models/order";
 import {State} from "./index";
 
 export const canClearPosition = (state: State): boolean =>
-    !state.isOrdering && !state.positionClosePending && state.position.size !== 0
-    && Math.abs(state.position.size) <= maximumOrderSizeByAccountType[state.accountType ?? defaultAccountType]
+    !state.isOrdering && !state.positionClosePending
+    && meetsOrderSizeLimit(Math.abs(state.position.size), state.accountType)
     && state.positionCredentialVersion === currentCredentialVersion();
 
 export const isValidOrderSize = (state: State): boolean =>
