@@ -746,6 +746,22 @@ for (const [outcome, status] of [
     });
 }
 
+test("sets the limit price one group inside a clicked ask or bid", async (t) => {
+    const order = setup(t);
+    await Promise.resolve();
+    order.respondTo(order.boardRequest!).succeed({
+        asks: [{ price: 100251, size: 0.02 }],
+        bids: [{ price: 99849, size: 0.02 }],
+    });
+    t.mock.timers.tick(100);
+
+    order.clickBookRow("ask");
+    equal(order.limitPrice, 100200);
+
+    order.clickBookRow("bid");
+    equal(order.limitPrice, 99900);
+});
+
 test("coalesces synchronized market depth scans and immediately refreshes on size or synchronization changes", async (t) => {
     await saveCredentials(null);
     const order = setup(t);
@@ -1585,6 +1601,10 @@ function setup(t: TestContext, width = "0.01", options: {
     const sellStop$ = Stream.create<null>();
     const sellIFDOCO$ = Stream.create<null>();
     const board$ = Stream.create<BoardLevels>();
+    const bookClick$ = {
+        ask: Stream.create<{ currentTarget: { dataset: { price: string } } }>(),
+        bid: Stream.create<{ currentTarget: { dataset: { price: string } } }>(),
+    };
     const connected$ = Stream.createWithMemory<boolean>();
     connected$.shamefullySendNext(true);
     const refreshExecutions$ = Stream.create<null>();
@@ -1602,6 +1622,8 @@ function setup(t: TestContext, width = "0.01", options: {
     history$.shamefullySendNext({ pathname: "/" });
     const orderEvents = {
         ...Object.fromEntries(Object.entries(settingInputs).map(([name, input]) => [`#${name}-input`, { input }])),
+        ".ask": { click: bookClick$.ask },
+        ".bid": { click: bookClick$.bid },
         ".refresh-executions": { click: refreshExecutions$ },
         "#price-input": { input: priceInput$ },
         "#size-input": { input: sizeInput$ },
@@ -1696,6 +1718,11 @@ function setup(t: TestContext, width = "0.01", options: {
 
     return {
         get boardRequest() { return boardRequest; },
+        clickBookRow(side: keyof typeof bookClick$) {
+            const price = findNode(vNode, `div.${side}`)?.data?.dataset?.price;
+            bookClick$[side].shamefullySendNext({ currentTarget: { dataset: { price: String(price) } } });
+        },
+        get limitPrice() { return findNode(vNode, "input#price-input")?.data?.attrs?.value; },
         waitForMarketBuyStop: () => once(marketBuyEvents, "stop", { signal: AbortSignal.timeout(1000) }),
         buy: (category: keyof typeof buy$) => buy$[category].shamefullySendNext(null),
         buyTWAP: () => buyTWAP$.shamefullySendNext(null),
