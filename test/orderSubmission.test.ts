@@ -441,6 +441,8 @@ for (const [category, name, field, otherField] of [
             order.respondTo(order.requests[0]).respondOK(body);
 
             deepEqual(order.histories.map(({ name, status }) => [name, status]), [[name, "unconfirmed"]]);
+            const [row] = order.historyRows;
+            equal(findNode(row, "span.unconfirmed")?.text, "Unconfirmed");
             deepEqual(order.historyRows.map((row) => findNode(row, "span.rejection-reason")), [undefined]);
             deepEqual(order.sounds, ["failure"]);
             equal(order.state.isOrdering, false);
