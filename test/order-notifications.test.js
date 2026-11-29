@@ -87,8 +87,8 @@ function appHarness(t) {
           response$.shamefullySendNext({ request, status: 200, text: JSON.stringify(body) });
           response$.shamefullySendComplete();
         },
-        reject: () => response$.shamefullySendError({
-          response: { request, status: 400, text: JSON.stringify({ status: -1, error_message: 'Order rejected' }) },
+        reject: (status = 400) => response$.shamefullySendError({
+          response: { request, status, text: JSON.stringify({ status: -1, error_message: 'Order rejected' }) },
         }),
         timeout: () => response$.shamefullySendError({ code: 'ECONNABORTED', errno: 'ETIME' }),
       };
@@ -126,3 +126,20 @@ test('notifies for submissions, TWAP slices, cancellations, and private executio
   assert.equal(app.histories().at(-1).status, 'unconfirmed');
   assert.equal(app.histories().at(-1).timedOut, true);
 });
+
+for (const status of [408, 504]) {
+  test(`notifies that order writes are unconfirmed after HTTP ${status}`, (t) => {
+    const app = appHarness(t);
+    app.submit(marketOrder(0.01, 'BUY')).reject(status);
+    app.submit(twapSliceOrder(0.01, 'SELL', Symbol())).reject(status);
+    app.submit(cancelOrders()).reject(status);
+
+    assert.deepEqual(app.notifications, [
+      { operation: 'submission', status: 'unconfirmed' },
+      { operation: 'submission', status: 'unconfirmed' },
+      { operation: 'cancellation', status: 'unconfirmed' },
+    ]);
+    assert.deepEqual(app.histories().map(({ status, rejectionReason, timedOut }) => [status, rejectionReason, timedOut]),
+      Array.from({ length: 3 }, () => ['unconfirmed', undefined, undefined]));
+  });
+}
