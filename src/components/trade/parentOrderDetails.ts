@@ -27,6 +27,7 @@ type DetailRequest = AccountRequest & { parentOrderDetailRequestId?: symbol };
 interface DetailUpdate {
     requests?: RequestOptions[];
     detail?: ActiveParentOrder;
+    invalidatedIds?: string[];
 }
 
 const detailTimeoutMs = 15000;
@@ -69,13 +70,15 @@ export const parentOrderDetails = (
     };
 
     const invalidate = (event: ParentOrderEvent): DetailUpdate => {
+        const invalidatedIds: string[] = [];
         active.forEach((entry, id) => {
             if (id === event.parent_order_id ||
                 (event.parent_order_acceptance_id && entry.acceptanceId === event.parent_order_acceptance_id)) {
                 active.delete(id);
+                invalidatedIds.push(id);
             }
         });
-        return {};
+        return { invalidatedIds };
     };
 
     const settle = (request: DetailRequest, detail?: DetailResult): DetailUpdate => {
@@ -120,6 +123,9 @@ export const parentOrderDetails = (
         responses$,
     );
     return {
+        invalidated$: updates$
+            .map(({ invalidatedIds }) => invalidatedIds || [])
+            .filter((ids) => ids.length > 0),
         loaded$: updates$.map(({ detail }) => Stream.fromArray(detail ? [detail] : [])).flatten(),
         requests$: updates$.map(({ requests }) => Stream.fromArray(requests || [])).flatten(),
     };
