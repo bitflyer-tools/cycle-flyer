@@ -6,7 +6,7 @@
   "scripts": {
     "build": "node fuse",
     "format:check": "npm run format -- --check",
-    "format": "prettier --single-quote \".github/**/*.yml\" package.json tsconfig.json now.json",
+    "format": "prettier --single-quote \".github/**/*.yml\" package.json tsconfig.json now.json \"srcElectron/**/*.js\" fuse.js fuse.dev.js fuse.config.js forge.config.js",
     "lint": "eslint --max-warnings 0 \"src/**/*.ts\" \"srcElectron/**/*.js\" fuse.js fuse.dev.js fuse.config.js",
     "typecheck": "tsc --noEmit",
     "test": "npm run test:bundle && node --test \"test/*.test.js\" \"test/*.test.mjs\" test/position.test.cjs \"out/tests/*.test.cjs\" out/tests/boardSynchronization.cjs",
