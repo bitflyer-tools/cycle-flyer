@@ -1,5 +1,6 @@
 import {RequestInput, RequestOptions} from "@cycle/http";
 import {hasApiCredentials} from "./credentials";
+import {productCode} from "./productCode";
 
 export const getBoard = (): RequestInput =>
     ({ ...requestInput("board", "/v1/getboard", "GET"), lazy: true });
@@ -49,7 +50,7 @@ export const getParentOrder = (parentOrderId: string): RequestOptions =>
 export const marketOrder = (size: number, side: string): RequestInput => {
     const json = {
         child_order_type: "MARKET",
-        product_code: "FX_BTC_JPY",
+        product_code: productCode,
         side,
         size: Math.abs(size),
     };
@@ -68,7 +69,7 @@ export const limitOrder = (price: number, size: number, side: string): RequestIn
     const json = {
         child_order_type: "LIMIT",
         price,
-        product_code: "FX_BTC_JPY",
+        product_code: productCode,
         side,
         size: Math.abs(size),
     };
@@ -81,20 +82,20 @@ export const ifdocoOrder = (profitLine: number, lossLine: number, size: number, 
         parameters: [
             {
                 condition_type: "MARKET",
-                product_code: "FX_BTC_JPY",
+                product_code: productCode,
                 side,
                 size,
             },
             {
                 condition_type: "LIMIT",
                 price: profitLine,
-                product_code: "FX_BTC_JPY",
+                product_code: productCode,
                 side: side === "BUY" ? "SELL" : "BUY",
                 size,
             },
             {
                 condition_type: "STOP",
-                product_code: "FX_BTC_JPY",
+                product_code: productCode,
                 side: side === "BUY" ? "SELL" : "BUY",
                 size,
                 trigger_price: lossLine,
@@ -112,7 +113,7 @@ export const stopOrder = (triggerPrice: number, size: number, side: string): Req
         parameters: [
             {
                 condition_type: "STOP",
-                product_code: "FX_BTC_JPY",
+                product_code: productCode,
                 side,
                 size: Math.abs(size),
                 trigger_price: triggerPrice,
@@ -125,16 +126,16 @@ export const stopOrder = (triggerPrice: number, size: number, side: string): Req
 };
 
 export const cancelOrders = (): RequestInput =>
-    requestInput("cancel-orders", "/v1/me/cancelallchildorders", "POST", { product_code: "FX_BTC_JPY" });
+    requestInput("cancel-orders", "/v1/me/cancelallchildorders", "POST", { product_code: productCode });
 
 export const cancelParentOrder = (parentOrderId: string): RequestInput =>
     requestInput("cancel-parent-order", "/v1/me/cancelparentorder", "POST", {
         parent_order_id: parentOrderId,
-        product_code: "FX_BTC_JPY",
+        product_code: productCode,
     });
 
 const requestInput = (category: string, path: string, method: string, json?: object, q?: object) => {
-    const query = { product_code: "FX_BTC_JPY", ...q } as Record<string, string | number>;
+    const query = { product_code: productCode, ...q } as Record<string, string | number>;
     const queryString = Object.keys(query)
         .map((key) => `${encodeURIComponent(key)}=${encodeURIComponent(query[key])}`)
         .join("&");
