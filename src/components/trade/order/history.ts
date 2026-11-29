@@ -93,10 +93,10 @@ const createOutcome = (
                 return Stream.of<OutcomeDetails>({ status: "unconfirmed" });
             }
             const rejectionReason = orderRejectionReason(error?.response);
-            const hasHTTPError = !!error?.response || (statusCode >= 400 && statusCode < 600);
-            const isClosePosition = (stream$.request as { closePositionSize?: number }).closePositionSize !== undefined;
             if (rejectionReason) return Stream.of<OutcomeDetails>({ status: "failed", rejectionReason });
-            return Stream.of<OutcomeDetails>({ status: !isClosePosition && hasHTTPError ? "failed" : "unconfirmed" });
+            const hasDefinitiveHTTPError = statusCode >= 400 && statusCode < 500;
+            const isClosePosition = (stream$.request as { closePositionSize?: number }).closePositionSize !== undefined;
+            return Stream.of<OutcomeDetails>({ status: !isClosePosition && hasDefinitiveHTTPError ? "failed" : "unconfirmed" });
         })
         .filter(() => isCurrentAccountRequest(stream$.request as AccountRequest))
         .map(({ status, ...details }) => ({
