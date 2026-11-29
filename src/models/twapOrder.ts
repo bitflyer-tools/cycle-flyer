@@ -10,14 +10,20 @@ export interface TwapOrder {
 }
 
 const maximumTimerDelay = 2 ** 31 - 1;
-export const maximumTwapInterval = maximumTimerDelay / 1000;
+export const millisecondsPerSecond = 1000;
+export const minimumTwapInterval = 1 / millisecondsPerSecond;
+export const maximumTwapInterval = maximumTimerDelay / millisecondsPerSecond;
 
 export const defaultTwapOrder: TwapOrder = { interval: 60, remaining: 0, slices: 5, totalSlices: 0 };
 
-export const isValidTwapInterval = (interval: number): boolean => {
-    const delay = interval * 1000;
-    return Number.isFinite(delay) && delay > 0 && delay <= maximumTimerDelay;
+export const twapIntervalMilliseconds = (interval: number): number | undefined => {
+    const delay = Math.round(interval * millisecondsPerSecond);
+    return delay >= 1 && delay <= maximumTimerDelay && delay / millisecondsPerSecond === interval
+        ? delay
+        : undefined;
 };
+
+export const isValidTwapInterval = (interval: number): boolean => twapIntervalMilliseconds(interval) !== undefined;
 
 export const allocateSlices = (size: number, slices: number) => {
     if (!Number.isFinite(size) || size <= 0 || !Number.isInteger(slices) || slices <= 0) {

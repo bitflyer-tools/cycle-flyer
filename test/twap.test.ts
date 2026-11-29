@@ -49,6 +49,33 @@ test("settles overlapping slices and returns to idle in either response order", 
     ));
 });
 
+test("rejects fractional milliseconds and schedules an exact millisecond delay", (context) => {
+    const twap = createTwap(context);
+    const periodic = context.mock.method(Stream, "periodic");
+    const section = () => twapSection(twap.state, hasApiCredentials()).children! as VNode[];
+
+    for (const interval of [0.0005, 1.0015]) {
+        twap.setInterval(interval);
+        const [, , , hint, status, buttons] = section();
+        strictEqual(hint.text, "Enter an interval from 0.001 to 2147483.647 seconds in 0.001-second increments.");
+        strictEqual(status.text, "Enter a valid TWAP interval.");
+        deepStrictEqual((buttons.children as VNode[]).map((button) => button.data!.attrs!.disabled), [true, true]);
+        twap.buy.shamefullySendNext(null);
+    }
+    strictEqual(twap.requests.length, 0);
+    strictEqual(periodic.mock.callCount(), 0);
+
+    twap.setInterval(1.001);
+    strictEqual(section()[4].text, "0.01 x 2 every 1.001 sec");
+    twap.buy.shamefullySendNext(null);
+    deepStrictEqual(periodic.mock.calls.map(({ arguments: args }) => args), [[1001]]);
+    strictEqual(twap.requests.length, 1);
+    context.mock.timers.tick(1000);
+    strictEqual(twap.requests.length, 1);
+    context.mock.timers.tick(1);
+    strictEqual(twap.requests.length, 2);
+});
+
 test("withholds a later slice until the earlier slice has been dispatched", (context) => {
     context.mock.timers.enable({ apis: ["setInterval"] });
     const start$ = Stream.create<TwapSchedule>();
