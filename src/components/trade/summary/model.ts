@@ -21,6 +21,11 @@ export const model = (actions: Actions): Stream<Reducer<State>> => {
 
     const defaultReducer$ = Stream.of((state: State) => state ? { ...state, priceAlert: null } : defaultState);
 
+    const disconnectReducer$ = actions.onDisconnected$.mapTo((state: State) => {
+        lastExecutionPrice = 0;
+        return state;
+    });
+
     const priceAlertReducer$ = actions.onPriceAlertSet$
         .map((level) => (state: State) => state.priceAlert?.status === "active"
             ? state
@@ -55,6 +60,7 @@ export const model = (actions: Actions): Stream<Reducer<State>> => {
     return Stream.merge(
         collateralReducer$,
         defaultReducer$,
+        disconnectReducer$,
         marketStateReducer$,
         priceAlertReducer$,
         dismissPriceAlertReducer$,
