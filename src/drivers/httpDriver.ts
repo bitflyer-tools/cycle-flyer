@@ -48,12 +48,8 @@ export const authorizeRequest = async (request: RequestInput | null): Promise<Re
     try {
         const body = request.send || "";
         const method = request.method || "GET";
-        const sign = method.toUpperCase() === "GET"
-            && (request.category === "parent-orders" || request.category === "parent-orders-page")
-            ? signWithDeadline
-            : signRest;
         const headers = typeof body === "string"
-            ? await sign(method, request.url.slice(origin.length), body)
+            ? await signRequest(method, request.url.slice(origin.length), body, request.category)
             : null;
         if (!cancelled() && headers) {
             const authorized: AccountRequest = {
@@ -73,7 +69,8 @@ export const authorizeRequest = async (request: RequestInput | null): Promise<Re
 const signingDeadlineMs = 15_000;
 const requestDeadlineMs = 10_000;
 const pollDeadlineMs = 15_000;
-const periodicReadCategories = new Set(["orders", "positions", "collateral", "status"]);
+const accountPollCategories = new Set(["orders", "positions", "collateral"]);
+const pendingPollSignatures = new Set<string>();
 
 export const makeHTTPDriver = (deadlineMs = requestDeadlineMs) =>
     (requests$: Stream<RequestInput | null>, name = "HTTP"): HTTPSource => {
@@ -87,13 +84,33 @@ export const makeHTTPDriver = (deadlineMs = requestDeadlineMs) =>
 export const isWriteDeadlineError = (error: any): boolean =>
     error?.code === "ECONNABORTED" && error.errno === "ETIME";
 
-const signWithDeadline = async (method: string, path: string, body: string) => {
+const signRequest = (method: string, path: string, body: string, category?: string) => {
+    if (method.toUpperCase() === "GET") {
+        if (category && accountPollCategories.has(category)) {
+            return signAccountPoll(category, method, path, body);
+        }
+        if (category === "parent-orders" || category === "parent-orders-page") {
+            return signWithDeadline(signRest(method, path, body));
+        }
+    }
+    return signRest(method, path, body);
+};
+
+const signAccountPoll = (category: string, method: string, path: string, body: string) => {
+    if (pendingPollSignatures.has(category)) { return null; }
+    pendingPollSignatures.add(category);
+    // Electron IPC cannot be cancelled, so retain the slot until the bridge settles.
+    const signature = signRest(method, path, body).finally(() => pendingPollSignatures.delete(category));
+    return signWithDeadline(signature);
+};
+
+const signWithDeadline = async (signature: ReturnType<typeof signRest>) => {
     let timeout: ReturnType<typeof setTimeout> | undefined;
     const expiry = new Promise<null>((resolve) => {
         timeout = setTimeout(() => resolve(null), signingDeadlineMs);
     });
     try {
-        return await Promise.race([signRest(method, path, body), expiry]);
+        return await Promise.race([signature, expiry]);
     } finally {
         clearTimeout(timeout);
     }
@@ -102,7 +119,7 @@ const signWithDeadline = async (method: string, path: string, body: string) => {
 const responseStream = (options: RequestOptions, deadlineMs: number) => {
     const method = options.method?.toUpperCase() ?? "GET";
     const isWrite = method === "POST";
-    const isPeriodicRead = method === "GET" && periodicReadCategories.has(options.category ?? "");
+    const isPeriodicRead = method === "GET" && (options.category === "status" || accountPollCategories.has(options.category ?? ""));
     const deadline = isWrite || options.category === "executions" || options.category === "recent-trades"
         ? deadlineMs
         : isPeriodicRead ? pollDeadlineMs : undefined;
