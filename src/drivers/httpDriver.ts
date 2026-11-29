@@ -48,8 +48,8 @@ export const authorizeRequest = async (request: RequestInput | null): Promise<Re
     try {
         const body = request.send || "";
         const method = request.method || "GET";
-        const sign = method.toUpperCase() === "GET"
-            && (request.category === "parent-orders" || request.category === "parent-orders-page")
+        const sign = method.toUpperCase() === "POST"
+            || signingDeadlineReadCategories.has(request.category ?? "")
             ? signWithDeadline
             : signRest;
         const headers = typeof body === "string"
@@ -71,6 +71,7 @@ export const authorizeRequest = async (request: RequestInput | null): Promise<Re
 };
 
 const signingDeadlineMs = 15_000;
+const signingDeadlineReadCategories = new Set(["parent-orders", "parent-orders-page", "executions"]);
 const requestDeadlineMs = 10_000;
 const pollDeadlineMs = 15_000;
 const periodicReadCategories = new Set(["orders", "positions", "collateral", "status"]);

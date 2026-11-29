@@ -256,6 +256,8 @@ test("reports permission failures and lets users retry without losing loaded fil
     panel.failSigning();
     assert.match(panel.dom, /Could not sign the executions request/);
     assert.equal(panel.state.loading, false);
+    assert.equal(panel.disabled("button.refresh-executions"), false);
+    assert.deepEqual(panel.state.rows, [execution(1)]);
     panel.refresh();
     panel.page([execution(2)]);
     assert.equal(panel.state.error, undefined);
