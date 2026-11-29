@@ -89,7 +89,7 @@ const signRequest = (method: string, path: string, body: string, category?: stri
         if (category && accountPollCategories.has(category)) {
             return signAccountPoll(category, method, path, body);
         }
-        if (category === "parent-orders" || category === "parent-orders-page") {
+        if (path.split("?", 1)[0] === "/v1/me/getparentorders") {
             return signWithDeadline(signRest(method, path, body));
         }
     }
