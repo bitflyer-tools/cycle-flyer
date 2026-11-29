@@ -4,6 +4,7 @@ import {credentialsChanged$, currentCredentialVersion} from "../credentials";
 import {BoardLevels, isBoardLevels} from "../models/board";
 import {Execution, isExecution} from "../models/execution";
 import {ChildOrderEvent, ParentOrderEvent} from "../models/orderEvent";
+import {productCode} from "../productCode";
 import {authenticate, privateChannelNames} from "./privateChannel";
 
 export const makeSocketIODriver = () => (): SocketIOSource => {
@@ -11,8 +12,6 @@ export const makeSocketIODriver = () => (): SocketIOSource => {
     const options = { transports: ["websocket"] };
     return new SocketIOSource(io(serverURL, options));
 };
-
-const productCode = "FX_BTC_JPY";
 
 export class SocketIOSource {
     public board$: Stream<BoardLevels> = Stream.create();

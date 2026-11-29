@@ -105,10 +105,11 @@ test("reuses marker totals until their order list or group size changes", (conte
     state$.shamefullySendNext(state);
     deepStrictEqual(reads, { active: 1, stop: 1 });
     context.mock.timers.tick(100);
-    state$.shamefullySendNext({ ...state, board: boardState().board });
+    const snapshot = { ...state, board: boardState().board };
+    state$.shamefullySendNext(snapshot);
     deepStrictEqual(reads, { active: 1, stop: 1 });
     context.mock.timers.tick(100);
-    const updatedOrders = { ...state, orders: [...orders] };
+    const updatedOrders = { ...snapshot, orders: [...orders] };
     state$.shamefullySendNext(updatedOrders);
     deepStrictEqual(reads, { active: 2, stop: 1 });
     context.mock.timers.tick(100);
@@ -118,7 +119,59 @@ test("reuses marker totals until their order list or group size changes", (conte
     context.mock.timers.tick(100);
     state$.shamefullySendNext({ ...updatedStops, groupedSize: 5 });
     deepStrictEqual(reads, { active: 3, stop: 3 });
-    deepStrictEqual(markers(rendered[4])[0], ["div.ask", 105, [["span.my-order", "1"]]]);
+    deepStrictEqual(rendered.length, 3);
+    deepStrictEqual(markers(rendered[2])[0], ["div.ask", 105, [["span.my-order", "1"]]]);
+    state$.shamefullySendComplete();
+});
+
+test("unrelated Trade updates skip board rendering and do not start a throttle window", (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const state = boardState();
+    const state$ = Stream.create<State>();
+    const rendered: VNode[] = [];
+    view(state$).addListener({ next: (board) => rendered.push(board) });
+
+    state$.shamefullySendNext(state);
+    for (const currentPrice of [106, 107, 108]) {
+        const tradeState = { ...state, currentPrice, executionsComponentState: { loading: true } };
+        state$.shamefullySendNext(tradeState);
+        context.mock.timers.tick(100);
+        const loaded = { ...tradeState, executionsComponentState: { loading: false } };
+        state$.shamefullySendNext(loaded);
+        deepStrictEqual(rendered.length, 1);
+    }
+
+    state.board.merge([{ price: 125, size: 1 }], []);
+    state$.shamefullySendNext({ ...state, boardRevision: 1 });
+    deepStrictEqual(rendered.map(groupingAndPrices), [
+        ["10", [110, 120], [100, 90]],
+        ["10", [110, 120, 130], [100, 90]],
+    ]);
+    state$.shamefullySendComplete();
+});
+
+test("renders replacement boards at the same revision and updates each marker type", (context) => {
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const state$ = Stream.create<State>();
+    const rendered: VNode[] = [];
+    view(state$).addListener({ next: (board) => rendered.push(board) });
+
+    const state = { ...boardState(), boardRevision: 1 };
+    const snapshot = { ...state, board: new Board({ asks: [{ price: 105, size: 2 }], bids: [] }) };
+    const active = { ...snapshot, orders: [{ side: "SELL", price: 105, size: 1 }] };
+    const stopped = { ...active, stopOrders: [new StopOrder({ side: "BUY", price: 105, size: 2 })] };
+    const positioned = { ...stopped, position: new Position([{ side: "SELL", price: 105, size: 3 }]) };
+    const sameBucket = { ...positioned, position: new Position([{ side: "SELL", price: 106, size: 4 }]) };
+
+    for (const update of [state, snapshot, active, stopped, positioned, sameBucket]) {
+        state$.shamefullySendNext(update);
+        context.mock.timers.tick(100);
+    }
+    deepStrictEqual(rendered.length, 5);
+    deepStrictEqual(groupingAndPrices(rendered[1]), ["10", [110], []]);
+    deepStrictEqual(markers(rendered[2]), [["div.ask", 110, [["span.my-order", "1"]]]]);
+    deepStrictEqual(markers(rendered[3]), [["div.ask", 110, [["span.my-order", "1"], ["span.my-stop-order", "2"]]]]);
+    deepStrictEqual(positionMarkers(rendered[4]), [["div.ask", 110]]);
     state$.shamefullySendComplete();
 });
 
