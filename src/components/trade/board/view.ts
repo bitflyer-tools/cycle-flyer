@@ -44,7 +44,7 @@ export const view = (state$: Stream<State>) => {
                     span(".spread", state.board.spread().toLocaleString()),
                 ]),
                 div(".asks", state.board.groupedAsks(state.groupedSize).map((ask: BoardOrder) =>
-                    div(".ask", { dataset: { price: ask.price } }, [
+                    div(".ask", { dataset: { price: ask.price, groupedSize: state.groupedSize } }, [
                         span(".bar", { style: barStyle(ask.size) }),
                         myPosition(state, ask, "SELL"),
                         marker(".my-order", orders.asks.get(ask.price)),
@@ -54,7 +54,7 @@ export const view = (state$: Stream<State>) => {
                     ]),
                 )),
                 div(".bids", state.board.groupedBids(state.groupedSize).map((bid: BoardOrder) =>
-                    div(".bid", { dataset: { price: bid.price } }, [
+                    div(".bid", { dataset: { price: bid.price, groupedSize: state.groupedSize } }, [
                         span(".bar", { style: barStyle(bid.size) } ),
                         span(bid.price.toLocaleString()),
                         span(padWithZero(bid.size)),

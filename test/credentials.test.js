@@ -17,6 +17,7 @@ const rendererBundle = buildSync({
       export * from './src/credentials';
       export * from './src/drivers/httpDriver';
       export * from './src/drivers/privateChannel';
+      export { SocketIOSource } from './src/drivers/socketIODriver';
       export * from './src/http';
       export { request as boardRequest } from './src/components/trade/board/request';
       export { request as summaryRequest } from './src/components/trade/summary/request';
@@ -356,6 +357,58 @@ test('TWAP authorization drops requests that overlap an Electron credential upda
   finishSigning(headers);
   assert.equal(duringSave, null);
   assert.equal(await signing, null);
+});
+
+test('retries stalled Electron signing and ignores the expired result on the same connection', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const auth = { api_key: pair.key, nonce: 'retry', signature: 'test-signature', timestamp: 1 };
+  let finishExpiredSigning;
+  const expiredSigning = new Promise((resolve) => { finishExpiredSigning = resolve; });
+  const signRealtime = t.mock.fn(() => Promise.resolve(auth));
+  signRealtime.mock.mockImplementationOnce(() => expiredSigning);
+  const renderer = createRenderer(new Map(), { hasCredentials: async () => true, signRealtime });
+  await renderer.initializeCredentials();
+
+  const handlers = new Map();
+  const requests = [];
+  const subscriptions = [];
+  const socket = {
+    id: 'connection',
+    connected: true,
+    on: (event, handler) => handlers.set(event, handler),
+    emit(event, value, acknowledge) {
+      if (event === 'auth') {
+        requests.push(value);
+        acknowledge();
+      } else {
+        assert.equal(event, 'subscribe');
+        subscriptions.push(value);
+      }
+    },
+  };
+  new renderer.SocketIOSource(socket);
+  handlers.get('connect')();
+  await new Promise(setImmediate);
+
+  const publicChannels = ['lightning_board_FX_BTC_JPY', 'lightning_executions_FX_BTC_JPY'];
+  assert.deepEqual(subscriptions, publicChannels);
+  assert.equal(signRealtime.mock.callCount(), 1);
+  t.mock.timers.tick(renderer.authSigningDeadlineMs);
+  await new Promise(setImmediate);
+  assert.deepEqual(requests, []);
+  assert.equal(signRealtime.mock.callCount(), 1);
+
+  t.mock.timers.tick(renderer.authRetryDelaysMs[0]);
+  await new Promise(setImmediate);
+  assert.equal(signRealtime.mock.callCount(), 2);
+  assert.deepEqual(requests, [auth]);
+  const allChannels = [...publicChannels, 'child_order_events', 'parent_order_events'];
+  assert.deepEqual(subscriptions, allChannels);
+
+  finishExpiredSigning({ ...auth, nonce: 'expired' });
+  await new Promise(setImmediate);
+  assert.deepEqual(requests, [auth]);
+  assert.deepEqual(subscriptions, allChannels);
 });
 
 test('browser private channels authenticate before subscribing', async () => {
