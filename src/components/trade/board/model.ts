@@ -10,10 +10,10 @@ export const model = (actions: Actions, boardReducer$: Stream<Reducer<State>>): 
     const defaultReducer$ = Stream.of<Reducer<State>>((state) => state || createDefaultState());
 
     const askPriceReducer$ = actions.onClickAsk$
-        .map((price) => (state: State) => ({ ...state, price: floorBy(price - 1, state.groupedSize) }));
+        .map(({ price, groupedSize }) => (state: State) => ({ ...state, price: floorBy(price - 1, groupedSize) }));
 
     const bidPriceReducer$ = actions.onClickBid$
-        .map((price) => (state: State) => ({ ...state, price: ceilBy(price + 1, state.groupedSize) }));
+        .map(({ price, groupedSize }) => (state: State) => ({ ...state, price: ceilBy(price + 1, groupedSize) }));
 
     const groupedSizePlusReducer$ = actions.onClickGroupSizePlusButton$
         .map((_) => (state: State) => ({ ...state, groupedSize: plusGroupedSizeFor(state.groupedSize) }));

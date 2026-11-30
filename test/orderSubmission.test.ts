@@ -871,6 +871,29 @@ test("sets the limit price one group inside a clicked ask or bid", async (t) => 
     equal(order.limitPrice, 99900);
 });
 
+test("uses the displayed grouping for board clicks before and after a redraw", async (t) => {
+    const order = setup(t, "0.01", { groupedSize: 50 });
+    await Promise.resolve();
+    order.respondTo(order.boardRequest!).succeed({
+        asks: [{ price: 1100, size: 0.02 }],
+        bids: [{ price: 900, size: 0.02 }],
+    });
+    t.mock.timers.tick(100);
+
+    order.increaseBookGrouping();
+    equal(order.tradeState.boardComponentState?.groupedSize, 100);
+    order.clickBookRow("ask");
+    equal(order.limitPrice, 1050);
+    order.clickBookRow("bid");
+    equal(order.limitPrice, 950);
+
+    t.mock.timers.tick(100);
+    order.clickBookRow("ask");
+    equal(order.limitPrice, 1000);
+    order.clickBookRow("bid");
+    equal(order.limitPrice, 1000);
+});
+
 test("coalesces synchronized market depth scans and immediately refreshes on size or synchronization changes", async (t) => {
     await saveCredentials(null);
     const order = setup(t);
@@ -1754,13 +1777,14 @@ test("ignores write deadlines from the previous account", async (t) => {
 
 function setup(t: TestContext, width = "0.01", options: {
     accountType?: AccountType;
+    groupedSize?: number;
     initialPrice?: number | null;
     writeDeadline?: number;
     twapSlices?: number;
     writeOrigin?: string;
     apis?: Array<"Date" | "setInterval" | "setTimeout">;
 } = {}) {
-    const { initialPrice = 10000000, writeDeadline = 250, twapSlices = 3, writeOrigin, apis = ["setInterval", "setTimeout"] } = options;
+    const { groupedSize = 100, initialPrice = 10000000, writeDeadline = 250, twapSlices = 3, writeOrigin, apis = ["setInterval", "setTimeout"] } = options;
     if (apis.length > 0) t.mock.timers.enable({ apis, now: 1000 });
     const originalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
     Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { "api-key": "test", "api-secret": "test" } });
@@ -1793,9 +1817,10 @@ function setup(t: TestContext, width = "0.01", options: {
     const sellStop$ = Stream.create<null>();
     const sellIFDOCO$ = Stream.create<null>();
     const board$ = Stream.create<BoardLevels>();
+    const groupPlus$ = Stream.create<null>();
     const bookClick$ = {
-        ask: Stream.create<{ currentTarget: { dataset: { price: string } } }>(),
-        bid: Stream.create<{ currentTarget: { dataset: { price: string } } }>(),
+        ask: Stream.create<{ currentTarget: { dataset: Record<string, string> } }>(),
+        bid: Stream.create<{ currentTarget: { dataset: Record<string, string> } }>(),
     };
     const connected$ = Stream.createWithMemory<boolean>();
     connected$.shamefullySendNext(true);
@@ -1814,6 +1839,7 @@ function setup(t: TestContext, width = "0.01", options: {
     history$.shamefullySendNext({ pathname: "/" });
     const orderEvents = {
         ...Object.fromEntries(Object.entries(settingInputs).map(([name, input]) => [`#${name}-input`, { input }])),
+        ".board-header": { ".plus": { click: groupPlus$ } },
         ".ask": { click: bookClick$.ask },
         ".bid": { click: bookClick$.bid },
         ".refresh-executions": { click: refreshExecutions$ },
@@ -1835,7 +1861,7 @@ function setup(t: TestContext, width = "0.01", options: {
     };
     const storedValues: Record<string, string> = {
         [accountTypeStorageKey]: options.accountType ?? "",
-        [groupSizeStorageKey]: "100",
+        [groupSizeStorageKey]: String(groupedSize),
         [storageKeys.priceWidth]: width,
         [twapStorageKeys.interval]: "1",
         [twapStorageKeys.slices]: String(twapSlices),
@@ -1911,9 +1937,12 @@ function setup(t: TestContext, width = "0.01", options: {
 
     return {
         get boardRequest() { return boardRequest; },
+        increaseBookGrouping: () => groupPlus$.shamefullySendNext(null),
         clickBookRow(side: keyof typeof bookClick$) {
-            const price = findNode(vNode, `div.${side}`)?.data?.dataset?.price;
-            bookClick$[side].shamefullySendNext({ currentTarget: { dataset: { price: String(price) } } });
+            const rowData = findNode(vNode, `div.${side}`)?.data?.dataset;
+            ok(rowData);
+            const dataset = Object.fromEntries(Object.entries(rowData).map(([key, value]) => [key, String(value)]));
+            bookClick$[side].shamefullySendNext({ currentTarget: { dataset } });
         },
         get limitPrice() { return findNode(vNode, "input#price-input")?.data?.attrs?.value; },
         waitForMarketBuyStop: () => once(marketBuyEvents, "stop", { signal: AbortSignal.timeout(1000) }),
