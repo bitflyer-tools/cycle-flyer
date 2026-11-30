@@ -7,6 +7,7 @@ import type {RequestInput} from "@cycle/http";
 import Stream from "xstream";
 import {recentTrades} from "../src/components/trade/recentTrades";
 import {makeHTTPDriver} from "../src/drivers/httpDriver";
+import {recentTradesLimit} from "../src/http";
 
 test("renders valid recent trades from history and live updates once per execution", (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -46,6 +47,49 @@ test("renders valid recent trades from history and live updates once per executi
         "2025-03-22T09:57:41.123Z",
         "2025-03-22T09:57:40.397Z",
     ]);
+});
+
+test("formats only incoming prices retained in the bounded recent trades table", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const format = Object.getOwnPropertyDescriptor(Intl.NumberFormat.prototype, "format")!.get!;
+    const formatted: number[] = [];
+    t.mock.getter(Intl.NumberFormat.prototype, "format", function (this: Intl.NumberFormat) {
+        const original = format.call(this);
+        return (price: number) => {
+            formatted.push(price);
+            return original(price);
+        };
+    });
+    const executionBatch$ = Stream.create<unknown[]>();
+    const panel = recentTrades({
+        HTTP: { select: () => Stream.never() } as any,
+        socket: { executionBatch$, reconnect$: Stream.never() } as any,
+    });
+    let rendered!: VNode;
+    const subscription = panel.DOM.subscribe({ next: (value) => { rendered = value; } });
+    t.after(() => subscription.unsubscribe());
+
+    const trade = { id: 1, side: "BUY", price: 1, size: 0.1, exec_date: "2025-03-22T09:57:40.397" };
+    const initial = Array.from({ length: recentTradesLimit }, (_, index) => ({
+        ...trade, id: index + 1, price: 1234.56789 + index,
+    }));
+    executionBatch$.shamefullySendNext(initial);
+    t.mock.timers.tick(100);
+    assert.equal(formatted.length, recentTradesLimit);
+    formatted.length = 0;
+
+    const incoming = { ...trade, id: recentTradesLimit + 1, price: 0.000000000000000000016 };
+    executionBatch$.shamefullySendNext([incoming, { ...initial[1], price: 999 }]);
+    t.mock.timers.tick(100);
+    executionBatch$.shamefullySendNext([initial[0]]);
+    t.mock.timers.tick(100);
+
+    const rows = child(child(child(rendered, "div.recent-trades-scroll"), "table"), "tbody").children as VNode[];
+    const expected = [incoming, ...initial.slice(1).reverse()];
+    assert.deepEqual(formatted, [incoming.price]);
+    assert.deepEqual(rows.map((row) => row.key), expected.map(({ id }) => id));
+    assert.deepEqual(rows.map((row) => (row.children as VNode[])[2].text),
+        expected.map(({ price }) => price.toLocaleString(undefined, { maximumFractionDigits: 20 })));
 });
 
 test("stops retrying recent trades history when leaving Trade", (t) => {
