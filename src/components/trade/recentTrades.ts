@@ -7,6 +7,12 @@ import type {Sources} from "./index";
 import {throttleLatest} from "./throttleLatest";
 
 const historyRetryDelayMs = 1_000;
+const priceFormatter = new Intl.NumberFormat(undefined, { maximumFractionDigits: 20 });
+
+interface TradeRow {
+    trade: MarketExecution;
+    formattedPrice: string;
+}
 
 export const recentTrades = ({ HTTP, socket }: Pick<Sources, "HTTP" | "socket">,
     leaveTrade$ = Stream.never<void>()) => {
@@ -31,16 +37,21 @@ export const recentTrades = ({ HTTP, socket }: Pick<Sources, "HTTP" | "socket">,
     };
 };
 
-const mergeTrades = (rows: MarketExecution[], batch: unknown[]): MarketExecution[] => {
-    const byId = new Map(rows.map((trade) => [trade.id, trade]));
+const mergeTrades = (rows: TradeRow[], batch: unknown[]): TradeRow[] => {
+    const byId = new Map<number, TradeRow | { trade: MarketExecution; formattedPrice?: undefined }>(
+        rows.map((entry) => [entry.trade.id, entry]),
+    );
     batch.filter(isMarketExecution).forEach((trade) => {
-        if (!byId.has(trade.id)) { byId.set(trade.id, trade); }
+        if (!byId.has(trade.id)) { byId.set(trade.id, { trade }); }
     });
-    const next = [...byId.values()].sort((a, b) => b.id - a.id).slice(0, recentTradesLimit);
-    return next.length === rows.length && next.every((trade, index) => trade === rows[index]) ? rows : next;
+    const next = [...byId.values()].sort((a, b) => b.trade.id - a.trade.id).slice(0, recentTradesLimit);
+    if (next.length === rows.length && next.every((entry, index) => entry === rows[index])) { return rows; }
+    return next.map((entry) => entry.formattedPrice !== undefined ? entry : {
+        trade: entry.trade, formattedPrice: priceFormatter.format(entry.trade.price),
+    });
 };
 
-const render = (rows: MarketExecution[]): VNode => section(".recent-trades",
+const render = (rows: TradeRow[]): VNode => section(".recent-trades",
     { attrs: { "aria-label": "Recent Trades" } }, [
         h2("Recent Trades"),
         rows.length ? div(".recent-trades-scroll", { attrs: { tabindex: "0", "aria-label": "Trade rows" } }, [
@@ -52,12 +63,12 @@ const render = (rows: MarketExecution[]): VNode => section(".recent-trades",
         ]) : p("No recent trades available."),
     ]);
 
-const row = (trade: MarketExecution): VNode => {
+const row = ({ trade, formattedPrice }: TradeRow): VNode => {
     const date = new Date(executionTime(trade.exec_date)).toISOString();
     return tr({ key: trade.id }, [
         td([h("time", { attrs: { datetime: date, title: date } }, date.slice(11, 23))]),
         td(trade.side || "—"),
-        td(trade.price.toLocaleString(undefined, { maximumFractionDigits: 20 })),
+        td(formattedPrice),
         td(String(trade.size)),
     ]);
 };
