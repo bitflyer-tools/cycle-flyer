@@ -14,6 +14,16 @@ export const putParentOrder = (parentStopOrders: ParentStopOrders, parentOrder: 
         ? { ...parentStopOrders, [parentOrder.parent_order_id]: stopOrdersOf(parentOrder) }
         : parentStopOrders;
 
+export const clearParentOrderDetails = (parentStopOrders: ParentStopOrders, ids: string[]): ParentStopOrders => {
+    const cleared: ParentStopOrders = Object.create(null);
+    ids.forEach((id) => {
+        if (Object.prototype.hasOwnProperty.call(parentStopOrders, id) && parentStopOrders[id].length > 0) {
+            cleared[id] = [];
+        }
+    });
+    return Object.keys(cleared).length > 0 ? { ...parentStopOrders, ...cleared } : parentStopOrders;
+};
+
 export const retainActive = (parentStopOrders: ParentStopOrders, activeParentOrders: { parent_order_id: string }[]): ParentStopOrders => {
     const retained: ParentStopOrders = Object.create(null);
     let added = false;
