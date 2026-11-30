@@ -6,18 +6,8 @@ import {ceilBy, floorBy} from "../../../util";
 import {State} from "./";
 import {Actions} from "./intent";
 
-const defaultState: State = {
-    board: new Board({ bids: [], asks: [] }),
-    currentPrice: 0,
-    groupedSize: 1,
-    orders: [],
-    position: new Position([]),
-    price: 0,
-    stopOrders: [],
-};
-
 export const model = (actions: Actions, boardReducer$: Stream<Reducer<State>>): Stream<Reducer<State>> => {
-    const defaultReducer$ = Stream.of((state: State) => state || defaultState);
+    const defaultReducer$ = Stream.of<Reducer<State>>((state) => state || createDefaultState());
 
     const askPriceReducer$ = actions.onClickAsk$
         .map(({ price, groupedSize }) => (state: State) => ({ ...state, price: floorBy(price - 1, groupedSize) }));
@@ -44,6 +34,16 @@ export const model = (actions: Actions, boardReducer$: Stream<Reducer<State>>): 
         groupedSizePlusReducer$,
     ) as Stream<Reducer<State>>;
 };
+
+const createDefaultState = (): State => ({
+    board: new Board({ bids: [], asks: [] }),
+    currentPrice: 0,
+    groupedSize: 1,
+    orders: [],
+    position: new Position([]),
+    price: 0,
+    stopOrders: [],
+});
 
 const groupSize: number[] = [1, 50, 100, 200, 300, 400, 500, 1000, 2000, 3000, 4000, 5000, 10000, 25000, 50000];
 
