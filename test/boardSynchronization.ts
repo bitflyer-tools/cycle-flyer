@@ -1,6 +1,6 @@
 import {Response} from "@cycle/http";
 import {strict as assert} from "node:assert";
-import {test} from "node:test";
+import {beforeEach, test} from "node:test";
 import Stream from "xstream";
 import {State} from "../src/components/trade/board";
 import {model} from "../src/components/trade/board/model";
@@ -10,6 +10,11 @@ import {Board, BoardLevels} from "../src/models/board";
 import {BoardOrder} from "../src/models/boardOrder";
 import {Execution} from "../src/models/execution";
 import {estimateMarketFills} from "../src/models/marketFill";
+
+beforeEach((t) => {
+    assert.ok("mock" in t);
+    t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
+});
 
 test("isolates live updates between boards initialized before a snapshot", () => {
     const first = setup();
@@ -38,7 +43,6 @@ test("keeps existing board state during model initialization", () => {
 });
 
 test("requests snapshots for the initial socket state, disconnect, and reconnect", async (t) => {
-    t.mock.timers.enable({ apis: ["setInterval"] });
     const connected$ = Stream.createWithMemory<boolean>();
     let requests = 0;
     const subscription = pollBoard(connected$).subscribe({ next: () => { requests++; } });
@@ -96,7 +100,6 @@ test("replays realtime changes over a delayed snapshot", () => {
 });
 
 test("installs snapshots that consistently arrive after the next poll", async (t) => {
-    t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
     const {request, update, asks} = setup();
     let poll = 0;
     const subscription = pollBoard(Stream.of(true)).subscribe({
@@ -123,7 +126,6 @@ test("installs snapshots that consistently arrive after the next poll", async (t
 });
 
 test("expires a stalled snapshot while a later refresh is pending", (t) => {
-    t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
     const {request, asks} = setup();
     const respondStalled = request();
 
