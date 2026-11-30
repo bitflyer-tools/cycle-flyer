@@ -4,11 +4,16 @@ import {loadNumber} from "../../../storage";
 import {Sources} from "../index";
 
 export interface Actions {
-    onClickAsk$: Stream<number>;
-    onClickBid$: Stream<number>;
+    onClickAsk$: Stream<BookRow>;
+    onClickBid$: Stream<BookRow>;
     onClickGroupSizePlusButton$: Stream<null>;
     onClickGroupSizeMinusButton$: Stream<null>;
     onGroupSizeLoaded$: Stream<number>;
+}
+
+interface BookRow {
+    price: number;
+    groupedSize: number;
 }
 
 export const groupSizeStorageKey = "board-group-size";
@@ -17,13 +22,11 @@ export const intent = (sources: Sources): Actions => {
     const dom = sources.DOM as MainDOMSource;
     const onClickAsk$ = dom.select(".ask")
         .events("click")
-        .map((event) => event.currentTarget as HTMLElement)
-        .map((target) => Number(target.dataset.price));
+        .map(readBookRow);
 
     const onClickBid$ = dom.select(".bid")
         .events("click")
-        .map((event) => event.currentTarget as HTMLElement)
-        .map((target) => Number(target.dataset.price));
+        .map(readBookRow);
 
     const onClickGroupSizePlusButton$ = dom.select(".board-header").select(".plus")
         .events("click")
@@ -40,4 +43,9 @@ export const intent = (sources: Sources): Actions => {
         onClickGroupSizePlusButton$,
         onGroupSizeLoaded$: loadNumber(sources.storage, groupSizeStorageKey),
     };
+};
+
+const readBookRow = (event: Event): BookRow => {
+    const { price, groupedSize } = (event.currentTarget as HTMLElement).dataset;
+    return { price: Number(price), groupedSize: Number(groupedSize) };
 };
