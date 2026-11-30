@@ -4,6 +4,7 @@ import {currentCredentialVersion, signRealtime} from "../credentials";
 export const privateChannelNames = ["child_order_events", "parent_order_events"];
 
 export const authAckDeadlineMs = 10_000;
+export const authSigningDeadlineMs = 10_000;
 export const authRetryDelaysMs = [1_000, 2_000, 5_000, 10_000];
 
 export const authenticate = async (client: Socket, onAuthenticated: () => void): Promise<void> => {
@@ -14,7 +15,7 @@ export const authenticate = async (client: Socket, onAuthenticated: () => void):
 
     const attempt = async (retryCount: number): Promise<void> => {
         if (!isCurrent()) { return; }
-        return signRealtime().then((params) => {
+        return signWithDeadline().then((params) => {
             if (!params || !isCurrent()) { return; }
             let settled = false;
             const deadline = setTimeout(() => {
@@ -46,4 +47,12 @@ export const authenticate = async (client: Socket, onAuthenticated: () => void):
     };
 
     return attempt(0);
+};
+
+const signWithDeadline = () => {
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+        deadline = setTimeout(() => reject(new Error("Realtime signing timed out.")), authSigningDeadlineMs);
+    });
+    return Promise.race([signRealtime(), timeout]).finally(() => clearTimeout(deadline));
 };
