@@ -3,7 +3,7 @@ import Stream from "xstream";
 import {Execution, isExecutionPrice} from "../../models/execution";
 import {Order} from "../../models/order";
 import {createOrderHistory, prependOrderHistory} from "../../models/orderHistory";
-import {putParentOrder, retainActive} from "../../models/parentStopOrders";
+import {clearParentOrderDetails, putParentOrder, retainActive} from "../../models/parentStopOrders";
 import {Position} from "../../models/position";
 import {State} from "./index";
 import {Actions} from "./intent";
@@ -77,6 +77,12 @@ export const model = (actions: Actions, connected$ = Stream.never<boolean>()): S
             ? state
             : { ...state, parentStopOrders: putParentOrder(state.parentStopOrders, parentOrder) });
 
+    const invalidatedDetailsReducer$ = actions.onParentOrderDetailsInvalidated$
+        .map((ids) => (state: State) => {
+            const parentStopOrders = clearParentOrderDetails(state.parentStopOrders, ids);
+            return parentStopOrders === state.parentStopOrders ? state : { ...state, parentStopOrders };
+        });
+
     return Stream.merge(
         defaultReducer$,
         disconnectReducer$,
@@ -86,6 +92,7 @@ export const model = (actions: Actions, connected$ = Stream.never<boolean>()): S
         positionReducer$,
         positionStaleReducer$,
         parentOrderReducer$,
+        invalidatedDetailsReducer$,
         parentOrdersReducer$,
     ) as Stream<Reducer<State>>;
 };

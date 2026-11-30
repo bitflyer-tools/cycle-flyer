@@ -13,7 +13,6 @@ export interface ActiveParentOrder {
 }
 
 interface ActiveDetail {
-    acceptanceId?: string;
     loaded: boolean;
 }
 
@@ -27,6 +26,7 @@ type DetailRequest = AccountRequest & { parentOrderDetailRequestId?: symbol };
 interface DetailUpdate {
     requests?: RequestOptions[];
     detail?: ActiveParentOrder;
+    invalidatedIds?: string[];
 }
 
 const detailTimeoutMs = 15000;
@@ -39,6 +39,7 @@ export const parentOrderDetails = (
     events$: Stream<ParentOrderEvent>,
     reconnect$: Stream<null>,
 ) => {
+    const listedAcceptanceIds = new Map<string, string | undefined>();
     const active = new Map<string, ActiveDetail>();
     const pending = new Map<string, PendingDetail>();
 
@@ -56,12 +57,17 @@ export const parentOrderDetails = (
 
     const reconcile = (orders: ActiveParentOrder[]): DetailUpdate => {
         const ids = new Set(orders.map((order) => order.parent_order_id));
-        active.forEach((_, id) => { if (!ids.has(id)) { active.delete(id); } });
+        listedAcceptanceIds.forEach((_, id) => {
+            if (!ids.has(id)) {
+                listedAcceptanceIds.delete(id);
+                active.delete(id);
+            }
+        });
         const requests: RequestOptions[] = [];
         orders.forEach((order) => {
             const id = order.parent_order_id;
             const entry = active.get(id) || { loaded: false };
-            entry.acceptanceId = order.parent_order_acceptance_id ?? entry.acceptanceId;
+            listedAcceptanceIds.set(id, order.parent_order_acceptance_id ?? listedAcceptanceIds.get(id));
             active.set(id, entry);
             requests.push(...load(id, entry));
         });
@@ -69,13 +75,15 @@ export const parentOrderDetails = (
     };
 
     const invalidate = (event: ParentOrderEvent): DetailUpdate => {
-        active.forEach((entry, id) => {
+        const invalidatedIds: string[] = [];
+        listedAcceptanceIds.forEach((acceptanceId, id) => {
             if (id === event.parent_order_id ||
-                (event.parent_order_acceptance_id && entry.acceptanceId === event.parent_order_acceptance_id)) {
+                (event.parent_order_acceptance_id && acceptanceId === event.parent_order_acceptance_id)) {
                 active.delete(id);
+                invalidatedIds.push(id);
             }
         });
-        return {};
+        return { invalidatedIds };
     };
 
     const settle = (request: DetailRequest, detail?: DetailResult): DetailUpdate => {
@@ -109,6 +117,7 @@ export const parentOrderDetails = (
         events$.map(invalidate),
         reconnect$.map(() => { active.clear(); return {}; }),
         credentialsChanging$.map(() => {
+            listedAcceptanceIds.clear();
             active.clear();
             pending.clear();
             return {};
@@ -120,6 +129,9 @@ export const parentOrderDetails = (
         responses$,
     );
     return {
+        invalidated$: updates$
+            .map(({ invalidatedIds }) => invalidatedIds || [])
+            .filter((ids) => ids.length > 0),
         loaded$: updates$.map(({ detail }) => Stream.fromArray(detail ? [detail] : [])).flatten(),
         requests$: updates$.map(({ requests }) => Stream.fromArray(requests || [])).flatten(),
     };
