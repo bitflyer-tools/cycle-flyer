@@ -114,6 +114,7 @@ function setup(t, savedInterval, interval = defaultTwapOrder.interval) {
 
 test("TWAP start eligibility respects the browser timer limit", () => {
   const eligible = (interval) => canStart({ ...defaultTwapOrder, interval, slices: 3 }, 0.03);
+  assert.equal(eligible(0.001), true);
   assert.equal(eligible(2147483.647), true);
   for (const interval of [2147483.648, 2147484, Number.MAX_VALUE, Infinity, -Infinity, NaN, 0, -1]) {
     assert.equal(eligible(interval), false, String(interval));
@@ -121,7 +122,7 @@ test("TWAP start eligibility respects the browser timer limit", () => {
 });
 
 test("invalid saved intervals keep TWAP idle with no order requests", (t) => {
-  for (const interval of ["2147484", "Infinity", "-Infinity", "NaN"]) {
+  for (const interval of ["0.0005", "2147484", "Infinity", "-Infinity", "NaN"]) {
     const { buy$, sell$, requests, getState } = setup(t, interval);
     assert.equal(canStart(getState().twap, 0.03), false, interval);
     buy$.shamefullySendNext(null);
