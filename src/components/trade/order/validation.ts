@@ -1,13 +1,14 @@
 import {currentCredentialVersion} from "../../../credentials";
-import {isValidOrderSize as meetsOrderSizeMinimum} from "../../../models/order";
+import {isValidOrderSize as meetsOrderSizeLimit} from "../../../models/order";
 import {State} from "./index";
 
 export const canClearPosition = (state: State): boolean =>
-    !state.isOrdering && !state.positionClosePending && meetsOrderSizeMinimum(Math.abs(state.position.size))
+    !state.isOrdering && !state.positionClosePending
+    && meetsOrderSizeLimit(Math.abs(state.position.size), state.accountType)
     && state.positionCredentialVersion === currentCredentialVersion();
 
 export const isValidOrderSize = (state: State): boolean =>
-    meetsOrderSizeMinimum(state.size);
+    meetsOrderSizeLimit(state.size, state.accountType);
 
 export const isValidLimitOrder = (state: State): boolean =>
     isValidOrderSize(state) && isPositiveFinite(state.price);
