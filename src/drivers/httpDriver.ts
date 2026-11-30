@@ -67,7 +67,7 @@ export const authorizeRequest = async (request: RequestInput | null): Promise<Re
 };
 
 const signingDeadlineMs = 15_000;
-const signingDeadlineReadCategories = new Set(["parent-orders", "parent-orders-page", "executions"]);
+const signingDeadlineReadCategories = new Set(["parent-orders", "parent-orders-page", "parent-order", "executions"]);
 const requestDeadlineMs = 10_000;
 const pollDeadlineMs = 15_000;
 const accountPollCategories = new Set(["orders", "positions", "collateral"]);
