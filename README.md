@@ -35,6 +35,9 @@ See the [order form reference](docs/order-entry.md) for fields, validation, TWAP
 
 You can view the order book without an API key.
 
+See [Getting started](docs/getting-started.md) for help choosing a release
+asset and reading the order book.
+
 ### Optional: View account information
 
 1. Open **Setting** and enter your bitFlyer Lightning credentials in **API Key** and **API Secret**. Use an API key with read permissions for collateral, positions, and orders.
