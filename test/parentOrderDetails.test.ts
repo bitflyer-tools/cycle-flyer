@@ -203,29 +203,76 @@ test("retries a parent detail whose request could not be signed", async (t) => {
     deepStrictEqual(trade.loaded.map((detail) => detail.parent_order_id), ["a"]);
 });
 
-test("preserves a stop marker after malformed details and installs the retried detail", async (t) => {
-    const trade = setup(t);
-    const state = observeState(t, trade.actions, trade.cancellations$);
-    const stop = (trigger_price: number) => ({condition_type: "STOP", side: "SELL", size: 0.1, trigger_price});
-    trade.list(["a"]);
-    trade.respond(trade.requests[0], {parent_order_id: "a", parameters: [stop(100)]});
-    await delay(parentOrderDetailBatchMs);
-    deepStrictEqual(flattenStopOrders(state().parentStopOrders).map(({price}) => price), [100]);
+const matchingEvents = {
+    parent_order_id: { parent_order_id: "a" },
+    parent_order_acceptance_id: { parent_order_acceptance_id: "acceptance-a" },
+};
 
-    trade.events.shamefullySendNext({parent_order_id: "a"} as ParentOrderEvent);
-    trade.list(["a"]);
-    const lastValidState = state();
-    trade.respond(trade.requests[1], {parent_order_id: "a", parameters: {}});
-    strictEqual(state(), lastValidState);
-    strictEqual(trade.loaded.length, 1);
+Object.entries(matchingEvents).forEach(([key, event]) => {
+    test(`clears only the stop markers invalidated by ${key} until details refresh`, async (t) => {
+        const trade = setup(t);
+        const state = observeState(t, trade.actions, trade.cancellations$);
+        const prices = () => flattenStopOrders(state().parentStopOrders).map(({price}) => price);
+        const detail = (parent_order_id: string, trigger_price: number) => ({
+            parent_order_id,
+            parameters: [{condition_type: "STOP", side: "SELL", size: 0.1, trigger_price}],
+        });
 
-    t.mock.timers.tick(10000);
-    strictEqual(trade.listRequests.length, 2);
-    trade.respond(trade.listRequests[1], [{parent_order_id: "a"}]);
-    deepStrictEqual(trade.requestedIds(), ["a", "a", "a"]);
-    trade.respond(trade.requests[2], {parent_order_id: "a", parameters: [stop(200)]});
-    await delay(parentOrderDetailBatchMs);
-    deepStrictEqual(flattenStopOrders(state().parentStopOrders).map(({price}) => price), [200]);
+        trade.list(["a", "b"]);
+        trade.respond(trade.requests[0], detail("a", 110));
+        trade.respond(trade.requests[1], detail("b", 300));
+        await delay(parentOrderDetailBatchMs);
+        deepStrictEqual(prices(), [110, 300]);
+
+        trade.events.shamefullySendNext(event as ParentOrderEvent);
+        deepStrictEqual(prices(), [300]);
+        deepStrictEqual(Object.keys(state().parentStopOrders), ["a", "b"]);
+
+        trade.list(["a", "b"]);
+        const pending$ = Stream.create<Response>();
+        trade.send(trade.requests[2], pending$);
+        deepStrictEqual(prices(), [300]);
+        pending$.shamefullySendError(new Error("Request failed"));
+        trade.list(["a", "b"]);
+        trade.respond(trade.requests[3], {parent_order_id: "a", parameters: {}});
+        trade.list(["a", "b"]);
+        deepStrictEqual(prices(), [300]);
+        deepStrictEqual(Object.keys(state().parentStopOrders), ["a", "b"]);
+        deepStrictEqual(trade.requestedIds(), ["a", "b", "a", "a", "a"]);
+
+        trade.respond(trade.requests[4], detail("a", 200));
+        await delay(parentOrderDetailBatchMs);
+        deepStrictEqual(prices(), [200, 300]);
+    });
+
+    test(`invalidates stop markers by ${key} before the reconnect list arrives`, async (t) => {
+        const trade = setup(t);
+        const state = observeState(t, trade.actions, trade.cancellations$);
+        const prices = () => flattenStopOrders(state().parentStopOrders).map(({price}) => price);
+        const detail = (parent_order_id: string, trigger_price: number) => ({
+            parent_order_id,
+            parameters: [{condition_type: "STOP", side: "SELL", size: 0.1, trigger_price}],
+        });
+
+        trade.list(["a", "b"]);
+        trade.respond(trade.requests[0], detail("a", 110));
+        trade.respond(trade.requests[1], detail("b", 300));
+        await delay(parentOrderDetailBatchMs);
+        trade.reconnect.shamefullySendNext(null);
+        deepStrictEqual(prices(), [110, 300]);
+
+        trade.events.shamefullySendNext(event as ParentOrderEvent);
+        deepStrictEqual(prices(), [300]);
+        trade.list(["a", "b"]);
+        deepStrictEqual(trade.requestedIds(), ["a", "b", "a", "b"]);
+        trade.fail(trade.requests[2]);
+        deepStrictEqual(prices(), [300]);
+
+        trade.list(["a", "b"]);
+        trade.respond(trade.requests[4], detail("a", 200));
+        await delay(parentOrderDetailBatchMs);
+        deepStrictEqual(prices(), [200, 300]);
+    });
 });
 
 [false, true].forEach((reverse) => {
@@ -332,6 +379,8 @@ test("invalidates the affected parent and discards its pending response", async 
     trade.events.shamefullySendNext({ parent_order_id: "a" } as ParentOrderEvent);
     trade.list(["a", "b"]);
     deepStrictEqual(trade.requestedIds(), ["a", "b", "a", "a"]);
+    await delay(parentOrderDetailBatchMs);
+    deepStrictEqual(trade.loaded.map(({ parent_order_id }) => parent_order_id), ["b"]);
 });
 
 test("uses a late acceptance ID to invalidate only the affected cached detail", (t) => {

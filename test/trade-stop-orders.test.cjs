@@ -21,6 +21,7 @@ function setup(t) {
         onExecutionBatch$: executionBatch$,
         onMyExecutionCreated$: Stream.never(),
         onOrdersLoaded$: Stream.never(),
+        onParentOrderDetailsInvalidated$: Stream.never(),
         onParentOrderDetailsLoaded$: parentOrder$.map((order) => [order]),
         onParentOrdersLoaded$: parentOrders$.map((orders) => ({ orders, sequence: 0 })),
         onPositionsLoaded$: Stream.never(),
