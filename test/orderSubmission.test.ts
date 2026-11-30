@@ -1123,7 +1123,7 @@ test("blocks TWAP with missing credentials and immediately after clearing them",
 });
 
 test("stops TWAP on signing failure and ignores old slices after a restart", async (t) => {
-    const order = setup(t);
+    const order = setup(t, "0.01", { apis: ["setTimeout"] });
     await saveCredentials({ key: "test-key", secret: "test-secret" });
     t.after(() => saveCredentials(null));
 
@@ -1570,7 +1570,7 @@ for (const category of ["limit-order", "cancel-orders", "market-order"] as const
 }
 
 test("revisiting the active Trade route keeps the TWAP schedule running", async (t) => {
-    const order = setup(t);
+    const order = setup(t, "0.01", { apis: ["setTimeout"] });
     await saveCredentials({ key: "test-key", secret: "test-secret" });
     t.after(() => saveCredentials(null));
 
