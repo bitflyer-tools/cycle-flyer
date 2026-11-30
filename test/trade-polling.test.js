@@ -20,7 +20,7 @@ const { outputFiles } = buildSync({
       'export { pollResponse } from "./src/components/trade/pollResponse";',
       'export { authorizeRequest, makeHTTPDriver, makeSignedHTTPDriver, unsignedRequests$ } from "./src/drivers/httpDriver";',
       'export { saveCredentials, currentCredentialVersion, initializeCredentials } from "./src/credentials";',
-      'export { cancelOrders, cancelParentOrder, getExecutions, getParentOrder, getParentOrders, limitOrder, parentOrdersPageSize, twapSliceOrder } from "./src/http";',
+      'export { cancelOrders, cancelParentOrder, getExecutions, getParentOrders, limitOrder, parentOrdersPageSize, twapSliceOrder } from "./src/http";',
       'export { clearParentOrdersCategory } from "./src/components/trade/order/request";',
       'export { createOrderSubmissionState } from "./src/components/trade/orderSubmissionState";',
     ).join('\n'),
@@ -345,27 +345,87 @@ for (const [label, makeRequest] of signingDeadlineRequests) {
   });
 }
 
-test('Parent-order details can finish signing after the parent-order list deadline', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+test('Trade retries a parent-order detail after signing expires and displays its stop marker', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
   const headers = { 'ACCESS-KEY': 'test-key' };
+  const parent = { parent_order_id: 'detail' };
+  const detail = {
+    ...parent,
+    parameters: [{ condition_type: 'STOP', side: 'SELL', size: 0.1, trigger_price: 200 }],
+  };
+  const attempts = [];
+  const dispatched = [];
   let finishSigning;
-  const pendingSignature = new Promise((resolve) => { finishSigning = resolve; });
   const renderer = loadComponents({
-    setTimeout, clearTimeout,
+    setTimeout, clearTimeout, URL,
     window: { bitFlyerCredentials: {
       hasCredentials: async () => true,
-      signRest: () => pendingSignature,
+      signRest: async (_method, path) => {
+        const url = new URL(path, 'https://api.bitflyer.jp');
+        if (url.pathname === '/v1/me/getparentorder') {
+          attempts.push(url.searchParams.get('parent_order_id'));
+          if (!finishSigning) return new Promise((resolve) => { finishSigning = resolve; });
+        }
+        return headers;
+      },
     } },
+    require: (id) => id === '@cycle/http/lib/cjs/http-driver' ? {
+      createResponse$: (request) => {
+        dispatched.push(request.category);
+        const body = request.category === 'parent-order' ? detail : [parent];
+        return Stream.fromPromise(Promise.resolve({ request, text: JSON.stringify(body) }));
+      },
+      optionsToSuperagent: (request) => ({
+        timeout() { return this; },
+        end(callback) { callback(null, { request, text: '[]' }); },
+      }),
+    } : require(id),
   });
   await renderer.initializeCredentials();
-  const request = renderer.getParentOrder('detail');
-  const authorized = renderer.authorizeRequest(request);
-  t.mock.timers.tick(15000);
-  await new Promise((resolve) => setImmediate(resolve));
+  const requests$ = Stream.create();
+  const HTTP = renderer.makeSignedHTTPDriver()(requests$);
+  const idle = Stream.never();
+  const actions = renderer.trade_intent({
+    HTTP, socket: { childOrderEvent$: idle, executionBatch$: idle, parentOrderEvent$: idle, reconnect$: idle },
+  });
+  let state;
+  const detailRequests = [];
+  const unsigned = [];
+  const subscriptions = [
+    renderer.trade_model(actions).subscribe({ next: (reduce) => { state = reduce(state); } }),
+    renderer.unsignedRequests$.subscribe({ next: (request) => unsigned.push(request) }),
+    renderer.trade_request(actions).subscribe({ next: (request) => {
+      if (request.category === 'parent-order') detailRequests.push(request);
+      requests$.shamefullySendNext(request);
+    } }),
+  ];
+  t.after(() => subscriptions.forEach((subscription) => subscription.unsubscribe()));
+  const tick = async (ms) => { t.mock.timers.tick(ms); await flush(); };
+  const markerPrices = () => Array.from(state.parentStopOrders.detail, ({ price }) => price);
+
+  await flush();
+  await tick(10000);
+  await tick(4999);
+  assert.deepEqual(dispatched, ['parent-orders', 'parent-orders']);
+  assert.deepEqual(attempts, ['detail']);
+  assert.deepEqual(unsigned, []);
+  assert.deepEqual(markerPrices(), []);
+
+  await tick(1);
+  assert.equal(unsigned.length, 1);
+  assert.equal(unsigned[0], detailRequests[0]);
+  assert.deepEqual(attempts, ['detail']);
+
+  await tick(5000);
+  assert.deepEqual(attempts, ['detail', 'detail']);
+  assert.deepEqual(dispatched, ['parent-orders', 'parent-orders', 'parent-orders', 'parent-order']);
+  assert.deepEqual(markerPrices(), [200]);
+
   finishSigning(headers);
-  const result = await authorized;
-  assert.equal(result.url, request.url);
-  assert.equal(result.headers['ACCESS-KEY'], headers['ACCESS-KEY']);
+  await flush();
+  assert.equal(dispatched.filter((category) => category === 'parent-order').length, 1);
+  assert.deepEqual(markerPrices(), [200]);
 });
 
 for (const [key, secret] of [['', ''], ['key', ''], ['', 'secret'], ['key', 'secret']]) {

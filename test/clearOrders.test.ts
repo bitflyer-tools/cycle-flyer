@@ -57,6 +57,21 @@ test("Clear Orders cancels a standalone stop by parent order ID", () => {
     pendingPoll$.shamefullySendComplete();
 });
 
+test("Clear Orders cancels a parent while its stop detail is invalidated", () => {
+    const {click, clearLists, lists, parentEvents, requests, sendParentDetail, state} = clearOrders(["JCO-stop"], false, false);
+    sendParentDetail("JCO-stop", 110);
+    deepStrictEqual(flattenStopOrders(state().parentStopOrders).map(({price}) => price), [110]);
+
+    parentEvents.shamefullySendNext({ parent_order_id: "JCO-stop" });
+    lists.shamefullySendNext(listResponse([{ parent_order_id: "JCO-stop" }]));
+    deepStrictEqual(flattenStopOrders(state().parentStopOrders), []);
+
+    click();
+    clearLists.shamefullySendNext(listResponse([{ parent_order_id: "JCO-stop" }], requests[1]));
+    const parentRequests = requests.filter(({category}) => category === "cancel-parent-order");
+    deepStrictEqual(parentRequests.map(({send}) => JSON.parse(send).parent_order_id), ["JCO-stop"]);
+});
+
 test("Clear Orders cancels every active parent order across two pages", () => {
     const {click, clearLists, clearPages, parentResponses, requests, state} = clearOrders(["JCO-old"], false, false);
     const orders = Array.from({ length: 101 }, (_, index) => ({
@@ -317,6 +332,7 @@ function clearOrders(ids: string[], lastDetailPending = false, clickOnSetup = tr
     const childResponses = Stream.create<Stream<unknown>>();
     const parentResponses = Stream.create<Stream<unknown>>();
     const details = Stream.create<Stream<unknown>>();
+    const parentEvents = Stream.create<{parent_order_id: string}>();
     const orderLists = Stream.create<Stream<unknown>>();
     const lists = Stream.create<Stream<unknown>>();
     const pages = Stream.create<Stream<unknown>>();
@@ -348,7 +364,7 @@ function clearOrders(ids: string[], lastDetailPending = false, clickOnSetup = tr
             childOrderEvent$: Stream.never(),
             execution$: Stream.never(),
             executionBatch$: Stream.never(),
-            parentOrderEvent$: Stream.never(),
+            parentOrderEvent$: parentEvents,
             reconnect$: Stream.never(),
         },
         storage: { local: { getItem: () => Stream.never() } },
@@ -436,8 +452,8 @@ function clearOrders(ids: string[], lastDetailPending = false, clickOnSetup = tr
         return { polls, subscription };
     };
     return {
-        childResponses, click, clearLists, clearPages, lists, orderLists, parentResponses, pageRequests, pages, state$,
-        cancellations, requests, sendParentDetail,
+        cancellations, childResponses, click, clearLists, clearPages, lists, orderLists, pageRequests, pages,
+        parentEvents, parentResponses, requests, sendParentDetail, state$,
         startPolling, state: () => currentState,
     };
 }
