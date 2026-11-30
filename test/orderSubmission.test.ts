@@ -1092,6 +1092,29 @@ test("ignores Clear Orders results from the previous account", async (t) => {
     deepEqual(order.sounds, []);
 });
 
+test("retries Clear Orders after a parent list failure leaves both order caches empty", async (t) => {
+    const order = setup(t);
+    await saveCredentials({ key: "test-key", secret: "test-secret" });
+    t.after(() => saveCredentials(null));
+    const childOrders = [{ price: 100, side: "BUY", outstanding_size: 0.01 }];
+    order.respondTo(order.polls.find(({ category }) => category === "orders")!).succeed(childOrders);
+
+    order.clearOrders();
+    order.respondTo(order.requests[0]).succeed();
+    order.respondTo(order.clearLists[0]).reject(500);
+    deepEqual(order.tradeState.orders, []);
+    deepEqual(Object.keys(order.tradeState.parentStopOrders), []);
+    equal(order.clearOrdersDisabled, false);
+
+    order.clearOrders();
+    equal(order.clearOrdersDisabled, true);
+    order.respondTo(order.clearLists[1]).succeed([{ parent_order_id: "JCO-uncached" }]);
+    equal(JSON.parse(order.requests[2].send as string).parent_order_id, "JCO-uncached");
+    order.respondTo(order.requests[1]).succeed();
+    order.respondTo(order.requests[2]).succeed();
+    equal(order.clearOrdersDisabled, true);
+});
+
 test("ignores a Clear Orders parent list after the account changes", async (t) => {
     const order = setup(t);
     await saveCredentials({ key: "account-a", secret: "secret-a" });

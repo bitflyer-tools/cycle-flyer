@@ -9,7 +9,7 @@ import {cancelOrders, getParentOrders, ifdocoOrder, limitOrder, marketOrder, sto
 import {State} from "./index";
 import {Actions} from "./intent";
 import {isOrderRejection} from "./rejection";
-import {canClearPosition, isValidIFDOCOOrder, isValidLimitOrder, isValidOrderSize, isValidStopOrder} from "./validation";
+import {canClearOrders, canClearPosition, isValidIFDOCOOrder, isValidLimitOrder, isValidOrderSize, isValidStopOrder} from "./validation";
 
 export const clearParentOrdersCategory = "clear-parent-orders";
 
@@ -123,8 +123,7 @@ export const orderRequests = (actions: Actions, state$: Stream<State>): Stream<O
                 requests: [clearPositionOrder(state)],
             })),
         actions.onClickClearOrderButton$.compose(sampleCombine(state$))
-            .filter(([_, state]) => currentCredentialVersion() !== null
-                && state.orders.length + Object.keys(state.parentStopOrders).length > 0)
+            .filter(([_, state]) => currentCredentialVersion() !== null && canClearOrders(state))
             .map(() => ({ requests: [cancelOrders(), { ...getParentOrders(), category: clearParentOrdersCategory }] })),
     );
 };
