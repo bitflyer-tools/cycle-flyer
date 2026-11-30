@@ -4,7 +4,7 @@ import sampleCombine from "xstream/extra/sampleCombine";
 import {credentialsChanging$} from "../../../credentials";
 import {unsignedRequests$} from "../../../drivers/httpDriver";
 import {TwapSliceRequest, twapSliceOrder} from "../../../http";
-import {allocateSlices} from "../../../models/twapOrder";
+import {allocateSlices, twapIntervalMilliseconds} from "../../../models/twapOrder";
 import {State} from "./index";
 import {TwapActions, TwapSchedule} from "./twapIntent";
 
@@ -18,7 +18,10 @@ export const twapRequest = (
     let activeRun: symbol | undefined;
     const signingFailed$ = Stream.create<string>();
     const start$ = actions.onTwapStarted$.compose(sampleCombine(state$))
-        .map(([schedule, state]) => ({ type: "start" as const, schedule, state }));
+        .map(([schedule, state]) => ({
+            type: "start" as const, schedule, state, delay: twapIntervalMilliseconds(state.twap.interval),
+        }))
+        .filter((command): command is typeof command & { delay: number } => command.delay !== undefined);
     const stop$ = Stream.merge(
         actions.onClickTwapCancelButton$.mapTo(undefined),
         leaveTrade$,
@@ -33,12 +36,12 @@ export const twapRequest = (
             return id ? { event: { type: "stopped", id, error: command.error } satisfies Stopped } : null;
         }
 
-        const {schedule, state} = command;
+        const {schedule, state, delay} = command;
         activeRun = schedule.id;
         const isActive = () => activeRun === schedule.id;
         return {
             event: { type: "started", id: schedule.id, totalSlices: state.twap.slices } satisfies Started,
-            slices$: slices(state, schedule, isActive, http, () => {
+            slices$: slices(state, schedule, delay, isActive, http, () => {
                 if (isActive()) {
                     signingFailed$.shamefullySendNext("TWAP stopped because an order could not be signed.");
                 }
@@ -53,7 +56,7 @@ export const twapRequest = (
 };
 
 const slices = (
-    state: State, schedule: TwapSchedule, isTwapActive: () => boolean,
+    state: State, schedule: TwapSchedule, delay: number, isTwapActive: () => boolean,
     http: HTTPSource, onSigningFailure: () => void,
 ): Stream<TwapSliceRequest> => {
     const { baseSize, largerSize, largerCount } = allocateSlices(state.size, state.twap.slices);
@@ -62,7 +65,6 @@ const slices = (
     const dispatched$ = http.select("twap-order")
         .filter((response$) => isOwnSlice(response$.request as TwapSliceRequest));
     const signingFailures$ = unsignedRequests$.filter((request) => isOwnSlice(request as TwapSliceRequest));
-    const intervalMs = Math.ceil(state.twap.interval * 1000);
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     let dispatchedSubscription: { unsubscribe: () => void } | undefined;
@@ -87,7 +89,7 @@ const slices = (
                         listener.complete();
                         return;
                     }
-                    timer = setTimeout(produce, intervalMs);
+                    timer = setTimeout(produce, delay);
                 },
             });
             produce();

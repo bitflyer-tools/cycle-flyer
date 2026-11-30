@@ -49,6 +49,30 @@ test("settles overlapping slices and returns to idle in either response order", 
     ));
 });
 
+test("rejects fractional milliseconds and schedules an exact millisecond delay", (context) => {
+    const twap = createTwap(context);
+    const section = () => twapSection(twap.state, hasApiCredentials()).children! as VNode[];
+
+    for (const interval of [0.0005, 1.0015]) {
+        twap.setInterval(interval);
+        const [, , , hint, status, buttons] = section();
+        strictEqual(hint.text, "Enter an interval from 0.001 to 2147483.647 seconds in 0.001-second increments.");
+        strictEqual(status.text, "Enter a valid TWAP interval.");
+        deepStrictEqual((buttons.children as VNode[]).map((button) => button.data!.attrs!.disabled), [true, true]);
+        twap.buy.shamefullySendNext(null);
+    }
+    strictEqual(twap.requests.length, 0);
+
+    twap.setInterval(2.007);
+    strictEqual(section()[4].text, "0.01 x 2 every 2.007 sec");
+    twap.buy.shamefullySendNext(null);
+    strictEqual(twap.requests.length, 1);
+    context.mock.timers.tick(2006);
+    strictEqual(twap.requests.length, 1);
+    context.mock.timers.tick(1);
+    strictEqual(twap.requests.length, 2);
+});
+
 test("spaces three dispatches after a delayed first signature", (context) => {
     const twap = createTwap(context, 1, 3, { delayFirstSignature: true });
     twap.setSize("0.03000002");
