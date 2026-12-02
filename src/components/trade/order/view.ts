@@ -11,13 +11,16 @@ import {numberInput} from "./numberInput";
 import {sizeSection} from "./sizeView";
 import {stopSection} from "./stopView";
 import {twapSection} from "./twapView";
-import {canClearPosition, isValidLimitOrder, isValidOrderSize} from "./validation";
+import {canClearOrders, canClearPosition, isValidLimitOrder, isValidOrderSize} from "./validation";
 
 export const view = (state$: Stream<State>): Stream<VNode> =>
     Stream.combine(state$.compose(dropRepeats(sameViewInputs)), credentialAvailability()).map(([state, canSign]) =>
         div(".order", [
             ...(state.orderSigningError
                 ? [div(".order-signing-error", { attrs: { role: "alert" } }, state.orderSigningError)]
+                : []),
+            ...(state.parentOrderClearError
+                ? [div(".order-signing-error.parent-order-clear-error", { attrs: { role: "alert" } }, state.parentOrderClearError)]
                 : []),
             sizeSection(state),
             hr(),
@@ -41,6 +44,7 @@ const sameViewInputs = (previous: State, next: State): boolean =>
     && previous.isOrdering === next.isOrdering
     && sameMarketFills(previous.marketFills, next.marketFills)
     && previous.orderSigningError === next.orderSigningError
+    && previous.parentOrderClearError === next.parentOrderClearError
     && previous.positionCredentialVersion === next.positionCredentialVersion
     && canClearPosition(previous) === canClearPosition(next)
     && Object.is(Math.abs(previous.position.size), Math.abs(next.position.size))
@@ -54,7 +58,7 @@ const sameViewInputs = (previous: State, next: State): boolean =>
     && Object.is(previous.twap.remaining, next.twap.remaining)
     && previous.twap.error === next.twap.error
     && Object.is(previous.twap.totalSlices, next.twap.totalSlices)
-    && clearOrderButtonDisabled(previous) === clearOrderButtonDisabled(next);
+    && canClearOrders(previous) === canClearOrders(next);
 
 const marketSection = (state: State): VNode =>
     div([
@@ -85,12 +89,9 @@ const clearSection = (state: State): VNode =>
                 { attrs: { disabled: !canClearPosition(state) } },
                 "Clear Position",
             ),
-            button(".clear-order-button", { attrs: { disabled: clearOrderButtonDisabled(state) } }, "Clear Orders"),
+            button(".clear-order-button", { attrs: { disabled: !canClearOrders(state) } }, "Clear Orders"),
         ]),
     ]);
 
 const belowMinimumRemainder = (state: State): boolean =>
     state.position.size !== 0 && Math.abs(state.position.size) < minimumOrderSize;
-
-const clearOrderButtonDisabled = (state: State): boolean =>
-    state.isOrdering || (state.orders.length + Object.keys(state.parentStopOrders).length) === 0;
