@@ -1214,12 +1214,14 @@ test("blocks TWAP with missing credentials and immediately after clearing them",
 });
 
 test("stops TWAP on signing failure and ignores old slices after a restart", async (t) => {
-    const order = setup(t, "0.01", { apis: ["setInterval"] });
+    const order = setup(t, "0.01", { apis: ["setTimeout"] });
     await saveCredentials({ key: "test-key", secret: "test-secret" });
     t.after(() => saveCredentials(null));
 
     order.buyTWAP();
     const signed = await authorizeRequest(order.requests[0]) as RequestOptions;
+    // Flush deferred stream cleanup before starting the dispatch timer.
+    t.mock.timers.tick(1);
     const previousResponse = order.respondTo(signed);
     t.mock.timers.tick(1000);
 
@@ -1758,7 +1760,7 @@ for (const category of ["limit-order", "cancel-orders", "market-order"] as const
 }
 
 test("revisiting the active Trade route keeps the TWAP schedule running", async (t) => {
-    const order = setup(t, "0.01", { apis: ["setInterval"] });
+    const order = setup(t, "0.01", { apis: ["setTimeout"] });
     await saveCredentials({ key: "test-key", secret: "test-secret" });
     t.after(() => saveCredentials(null));
 
@@ -1771,8 +1773,12 @@ test("revisiting the active Trade route keeps the TWAP schedule running", async 
     equal(order.state.twap.remaining, 3);
     ok(await signing);
 
+    // Flush deferred stream cleanup before starting the dispatch timer.
+    t.mock.timers.tick(1);
     order.respondTo(firstSlice).succeed({ child_order_acceptance_id: "JRF-TWAP" });
-    t.mock.timers.tick(1000);
+    t.mock.timers.tick(999);
+    deepEqual(order.requests.map(({ category }) => category), ["twap-order"]);
+    t.mock.timers.tick(1);
     deepEqual(order.requests.map(({ category }) => category), ["twap-order", "twap-order"]);
     equal(order.state.twap.scheduleId, scheduleId);
 });
