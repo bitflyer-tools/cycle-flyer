@@ -91,7 +91,8 @@ const signRequest = (method: string, path: string, body: string, category?: stri
         return signAccountPoll(category, method, path, body);
     }
     const signature = signRest(method, path, body);
-    return normalizedMethod === "POST" || signingDeadlineReadCategories.has(category ?? "")
+    const isParentOrderList = normalizedMethod === "GET" && path.split("?", 1)[0] === "/v1/me/getparentorders";
+    return normalizedMethod === "POST" || isParentOrderList || signingDeadlineReadCategories.has(category ?? "")
         ? signWithDeadline(signature)
         : signature;
 };

@@ -7,6 +7,8 @@ const { test } = require('node:test');
 const { buildSync } = require('esbuild');
 const Stream = require('xstream').default;
 
+globalThis.window = undefined;
+
 const { outputFiles } = buildSync({
   stdin: {
     contents: ['trade', 'summary'].flatMap((component) => {
@@ -18,7 +20,9 @@ const { outputFiles } = buildSync({
       'export { pollResponse } from "./src/components/trade/pollResponse";',
       'export { authorizeRequest, makeHTTPDriver, makeSignedHTTPDriver, unsignedRequests$ } from "./src/drivers/httpDriver";',
       'export { saveCredentials, currentCredentialVersion, initializeCredentials } from "./src/credentials";',
-      'export { cancelOrders, cancelParentOrder, getExecutions, limitOrder, parentOrdersPageSize, twapSliceOrder } from "./src/http";',
+      'export { cancelOrders, cancelParentOrder, getExecutions, getParentOrders, limitOrder, parentOrdersPageSize, twapSliceOrder } from "./src/http";',
+      'export { clearParentOrdersCategory } from "./src/components/trade/order/request";',
+      'export { createOrderSubmissionState } from "./src/components/trade/orderSubmissionState";',
     ).join('\n'),
     resolveDir: path.join(__dirname, '..'),
   },
@@ -197,6 +201,75 @@ for (const stalledPage of ['first', 'continuation']) {
     await flush();
     assert.deepEqual(lists(), [...beforeExpiry, 'parent-orders']);
     assert.deepEqual(Object.keys(state.parentStopOrders), ['recovered']);
+  });
+}
+
+for (const stalledPage of ['first', 'continuation']) {
+  test(`Clear Orders reports a signing timeout on the ${stalledPage} parent-order page and unlocks`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    const headers = { 'ACCESS-KEY': 'test-key' };
+    const dispatched = [];
+    let finishSigning;
+    const renderer = loadComponents({
+      setTimeout, clearTimeout, URL, Date,
+      window: { bitFlyerCredentials: {
+        hasCredentials: async () => true,
+        signRest: async (_method, path) => {
+          const url = new URL(path, 'https://api.bitflyer.jp');
+          const page = url.searchParams.has('before') ? 'continuation' : 'first';
+          return url.pathname === '/v1/me/getparentorders' && page === stalledPage
+            ? new Promise((resolve) => { finishSigning = resolve; })
+            : headers;
+        },
+      } },
+      require: (id) => id === '@cycle/http/lib/cjs/http-driver' ? {
+        createResponse$: (request) => {
+          dispatched.push(request.category);
+          const orders = Array.from({ length: renderer.parentOrdersPageSize },
+            (_, id) => ({ id: id + 1, parent_order_id: `JCO-${id}` }));
+          return Stream.of({ request, text: JSON.stringify(orders) });
+        },
+        optionsToSuperagent: (request) => ({
+          timeout() { return this; },
+          end(callback) {
+            dispatched.push(request.category);
+            callback(null, { request, text: '{}' });
+          },
+        }),
+      } : require(id),
+    });
+    await renderer.initializeCredentials();
+    const requests$ = Stream.create();
+    const submission = renderer.createOrderSubmissionState(renderer.makeSignedHTTPDriver()(requests$));
+    const category = renderer.clearParentOrdersCategory;
+    let state = { histories: [], orders: [{}] };
+    let isOrdering;
+    const subscriptions = [
+      submission.orderRequests$.subscribe({ next: (request) => requests$.shamefullySendNext(request) }),
+      submission.reducer$.subscribe({ next: (reduce) => { state = reduce(state); } }),
+      submission.isOrdering$.subscribe({ next: (value) => { isOrdering = value; } }),
+    ];
+    t.after(() => subscriptions.forEach((subscription) => subscription.unsubscribe()));
+    submission.submit({ requests: [renderer.cancelOrders(), { ...renderer.getParentOrders(), category }] });
+    await flush();
+
+    const expectedDispatches = stalledPage === 'first' ? ['cancel-orders'] : ['cancel-orders', category];
+    assert.deepEqual(dispatched, expectedDispatches);
+    assert.equal(typeof finishSigning, 'function');
+    assert.deepEqual(Array.from(state.orders), []);
+    t.mock.timers.tick(14999);
+    await flush();
+    assert.equal(isOrdering, true);
+    assert.equal(state.parentOrderClearError, undefined);
+
+    t.mock.timers.tick(1);
+    await flush();
+    assert.equal(isOrdering, false);
+    assert.equal(state.parentOrderClearError, 'Could not load active parent orders. Parent orders could not be cleared.');
+    finishSigning(headers);
+    await flush();
+    assert.deepEqual(dispatched, expectedDispatches);
   });
 }
 

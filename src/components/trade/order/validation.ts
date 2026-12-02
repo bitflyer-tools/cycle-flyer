@@ -2,6 +2,10 @@ import {currentCredentialVersion} from "../../../credentials";
 import {isValidOrderSize as meetsOrderSizeLimit} from "../../../models/order";
 import {State} from "./index";
 
+export const canClearOrders = (state: State): boolean =>
+    !state.isOrdering && (state.orders.length > 0 || Object.keys(state.parentStopOrders).length > 0
+        || Boolean(state.parentOrderClearError));
+
 export const canClearPosition = (state: State): boolean =>
     !state.isOrdering && !state.positionClosePending && !state.positionStale
     && meetsOrderSizeLimit(Math.abs(state.position.size), state.accountType)
