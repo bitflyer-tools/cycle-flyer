@@ -1,14 +1,15 @@
 import {RequestOptions, Response} from "@cycle/http";
 import {isolateSink} from "@cycle/http/lib/cjs/isolate";
 import {deepStrictEqual, strictEqual} from "node:assert";
-import {before, test} from "node:test";
+import {before, test, TestContext} from "node:test";
+import {setTimeout as delay} from "node:timers/promises";
 import Stream from "xstream";
 import type {State} from "../src/components/trade";
 import {cancellationReducer} from "../src/components/trade/cancellation";
 import {CancellationOutcome} from "../src/components/trade/order/history";
 import {intent} from "../src/components/trade/intent";
 import {model} from "../src/components/trade/model";
-import {ActiveParentOrder} from "../src/components/trade/parentOrderDetails";
+import {ActiveParentOrder, parentOrderDetailBatchMs} from "../src/components/trade/parentOrderDetails";
 import {request} from "../src/components/trade/request";
 import {credentialsChanging$, currentCredentialVersion, initializeCredentials, saveCredentials} from "../src/credentials";
 import {unsignedRequests$} from "../src/drivers/httpDriver";
@@ -93,7 +94,7 @@ test("a list started between two cancellations confirms only the earlier cancell
     strictEqual(state().canceledParentOrderIds?.size, 0);
 });
 
-test("reuses 20 loaded details and coalesces duplicate IDs while they are pending", (t) => {
+test("reuses 20 loaded details and coalesces duplicate IDs while they are pending", async (t) => {
     const trade = setup(t);
     const state = observeState(t, trade.actions, trade.cancellations$);
     const ids = Array.from({ length: 20 }, (_, index) => `parent-${index}`);
@@ -102,6 +103,7 @@ test("reuses 20 loaded details and coalesces duplicate IDs while they are pendin
     deepStrictEqual(trade.requestedIds(), ids);
 
     [...trade.requests].reverse().forEach((input) => trade.complete(input));
+    await delay(parentOrderDetailBatchMs);
     const retained = state().parentStopOrders;
     const markers = flattenStopOrders(retained);
     trade.list(ids);
@@ -121,7 +123,7 @@ test("reuses 20 loaded details and coalesces duplicate IDs while they are pendin
     deepStrictEqual(trade.requestedIds(), [...ids, "new-parent"]);
 });
 
-test("retries only failed and new details after a list refresh", (t) => {
+test("retries only failed and new details after a list refresh", async (t) => {
     const trade = setup(t);
     trade.list(["a", "b"]);
     trade.fail(trade.requests[0]);
@@ -129,13 +131,14 @@ test("retries only failed and new details after a list refresh", (t) => {
     trade.list(["a", "b", "c"]);
     deepStrictEqual(trade.requestedIds(), ["a", "b", "a", "c"]);
     trade.complete(trade.requests[0]);
+    await delay(parentOrderDetailBatchMs);
     deepStrictEqual(trade.loaded.map((detail) => detail.parent_order_id), ["b"]);
     trade.complete(trade.requests[2]);
+    await delay(parentOrderDetailBatchMs);
     deepStrictEqual(trade.loaded.map((detail) => detail.parent_order_id), ["b", "a"]);
 });
 
-test("retries a stalled parent detail on the next poll and ignores its late response", (t) => {
-    t.mock.timers.enable({apis: ["setInterval"]});
+test("retries a stalled parent detail on the next poll and ignores its late response", async (t) => {
     const trade = setup(t);
     const state = observeState(t, trade.actions, trade.cancellations$);
     const detail = (trigger_price: number) => ({
@@ -158,6 +161,7 @@ test("retries a stalled parent detail on the next poll and ignores its late resp
     trade.respond(trade.listRequests[2], orders);
     deepStrictEqual(trade.requestedIds(), ["a", "a"]);
     trade.respond(trade.requests[1], detail(200));
+    await delay(parentOrderDetailBatchMs);
     deepStrictEqual(flattenStopOrders(state().parentStopOrders).map(({price}) => price), [200]);
 
     stalled$.shamefullySendNext({text: JSON.stringify(detail(100))} as Response);
@@ -165,7 +169,7 @@ test("retries a stalled parent detail on the next poll and ignores its late resp
     strictEqual(trade.loaded.length, 1);
 });
 
-test("ignores stale account responses and resets the detail cache when credentials change", (t) => {
+test("ignores stale account responses and resets the detail cache when credentials change", async (t) => {
     const trade = setup(t);
     trade.list(["stale"], [], -1);
     deepStrictEqual(trade.requestedIds(), []);
@@ -173,6 +177,7 @@ test("ignores stale account responses and resets the detail cache when credentia
     trade.list(["a", "b"]);
     trade.complete(trade.requests[0]);
     trade.complete(trade.requests[1], -1);
+    await delay(parentOrderDetailBatchMs);
     deepStrictEqual(trade.loaded.map((detail) => detail.parent_order_id), ["a"]);
 
     trade.list(["a", "b"]);
@@ -183,16 +188,18 @@ test("ignores stale account responses and resets the detail cache when credentia
     deepStrictEqual(trade.requestedIds(), ["a", "b", "b", "a", "b"]);
     deepStrictEqual(trade.loaded.map((detail) => detail.parent_order_id), ["a"]);
     trade.complete(trade.requests[4]);
+    await delay(parentOrderDetailBatchMs);
     deepStrictEqual(trade.loaded.map((detail) => detail.parent_order_id), ["a", "b"]);
 });
 
-test("retries a parent detail whose request could not be signed", (t) => {
+test("retries a parent detail whose request could not be signed", async (t) => {
     const trade = setup(t);
     trade.list(["a"]);
     unsignedRequests$.shamefullySendNext(trade.requests[0]);
     trade.list(["a"]);
     deepStrictEqual(trade.requestedIds(), ["a", "a"]);
     trade.complete(trade.requests[1]);
+    await delay(parentOrderDetailBatchMs);
     deepStrictEqual(trade.loaded.map((detail) => detail.parent_order_id), ["a"]);
 });
 
@@ -202,7 +209,7 @@ const matchingEvents = {
 };
 
 Object.entries(matchingEvents).forEach(([key, event]) => {
-    test(`clears only the stop markers invalidated by ${key} until details refresh`, (t) => {
+    test(`clears only the stop markers invalidated by ${key} until details refresh`, async (t) => {
         const trade = setup(t);
         const state = observeState(t, trade.actions, trade.cancellations$);
         const prices = () => flattenStopOrders(state().parentStopOrders).map(({price}) => price);
@@ -214,6 +221,7 @@ Object.entries(matchingEvents).forEach(([key, event]) => {
         trade.list(["a", "b"]);
         trade.respond(trade.requests[0], detail("a", 110));
         trade.respond(trade.requests[1], detail("b", 300));
+        await delay(parentOrderDetailBatchMs);
         deepStrictEqual(prices(), [110, 300]);
 
         trade.events.shamefullySendNext(event as ParentOrderEvent);
@@ -233,10 +241,11 @@ Object.entries(matchingEvents).forEach(([key, event]) => {
         deepStrictEqual(trade.requestedIds(), ["a", "b", "a", "a", "a"]);
 
         trade.respond(trade.requests[4], detail("a", 200));
+        await delay(parentOrderDetailBatchMs);
         deepStrictEqual(prices(), [200, 300]);
     });
 
-    test(`invalidates stop markers by ${key} before the reconnect list arrives`, (t) => {
+    test(`invalidates stop markers by ${key} before the reconnect list arrives`, async (t) => {
         const trade = setup(t);
         const state = observeState(t, trade.actions, trade.cancellations$);
         const prices = () => flattenStopOrders(state().parentStopOrders).map(({price}) => price);
@@ -248,6 +257,7 @@ Object.entries(matchingEvents).forEach(([key, event]) => {
         trade.list(["a", "b"]);
         trade.respond(trade.requests[0], detail("a", 110));
         trade.respond(trade.requests[1], detail("b", 300));
+        await delay(parentOrderDetailBatchMs);
         trade.reconnect.shamefullySendNext(null);
         deepStrictEqual(prices(), [110, 300]);
 
@@ -260,18 +270,27 @@ Object.entries(matchingEvents).forEach(([key, event]) => {
 
         trade.list(["a", "b"]);
         trade.respond(trade.requests[4], detail("a", 200));
+        await delay(parentOrderDetailBatchMs);
         deepStrictEqual(prices(), [200, 300]);
     });
 });
 
 [false, true].forEach((reverse) => {
-    test(`keeps both stop markers when details resolve ${reverse ? "in reverse order" : "in request order"}`, (t) => {
+    test(`keeps both stop markers when details resolve ${reverse ? "in reverse order" : "in request order"}`, async (t) => {
         const trade = setup(t);
         let state: State | undefined;
+        const projections: StopOrder[][] = [];
         const subscription = model(trade.actions).subscribe({
-            next: (reducer) => { state = reducer(state); },
+            next: (reducer) => {
+                state = reducer(state);
+                const markers = flattenStopOrders(state!.parentStopOrders);
+                if (markers !== projections[projections.length - 1]) { projections.push(markers); }
+            },
         });
-        t.after(() => subscription.unsubscribe());
+        t.after(async () => {
+            subscription.unsubscribe();
+            await delay(30);
+        });
 
         trade.list(["a", "b"]);
         deepStrictEqual(state!.parentStopOrders, { a: [] as StopOrder[], b: [] as StopOrder[] });
@@ -287,7 +306,14 @@ Object.entries(matchingEvents).forEach(([key, event]) => {
                 }),
             } as Response);
         });
-        (reverse ? resolve.reverse() : resolve).forEach((complete) => complete());
+        const retained = state!.parentStopOrders;
+        const before = projections.length;
+        if (reverse) { resolve.reverse(); }
+        resolve[0]();
+        resolve[1]();
+        strictEqual(state!.parentStopOrders, retained);
+        await delay(parentOrderDetailBatchMs);
+        strictEqual(projections.length, before + 1);
 
         deepStrictEqual(state!.parentStopOrders.a?.map((order) => order.price), [100]);
         deepStrictEqual(state!.parentStopOrders.b?.map((order) => order.price), [200]);
@@ -296,7 +322,47 @@ Object.entries(matchingEvents).forEach(([key, event]) => {
     });
 });
 
-test("invalidates the affected parent and discards its pending response", (t) => {
+test("discards a queued detail when the parent is removed and listed again", async (t) => {
+    const trade = setup(t);
+    const state = observeState(t, trade.actions, trade.cancellations$);
+    trade.list(["a"]);
+    trade.respond(trade.requests[0], {
+        parent_order_id: "a",
+        parameters: [{ condition_type: "STOP", trigger_price: 100 }],
+    });
+
+    trade.list([]);
+    trade.list(["a"]);
+    const retained = state().parentStopOrders;
+    await delay(parentOrderDetailBatchMs);
+    deepStrictEqual(trade.loaded, []);
+    strictEqual(state().parentStopOrders, retained);
+    deepStrictEqual(trade.requestedIds(), ["a", "a"]);
+
+    trade.respond(trade.requests[1], {
+        parent_order_id: "a",
+        parameters: [{ condition_type: "STOP", trigger_price: 200 }],
+    });
+    await delay(parentOrderDetailBatchMs);
+    deepStrictEqual(flattenStopOrders(state().parentStopOrders).map(({ price }) => price), [200]);
+});
+
+test("discards details already queued when credentials change", async (t) => {
+    const trade = setup(t);
+    trade.list(["a"]);
+    trade.complete(trade.requests[0]);
+    credentialsChanging$.shamefullySendNext(undefined);
+    trade.list(["a"]);
+
+    await delay(parentOrderDetailBatchMs);
+    deepStrictEqual(trade.loaded, []);
+    deepStrictEqual(trade.requestedIds(), ["a", "a"]);
+    trade.complete(trade.requests[1]);
+    await delay(parentOrderDetailBatchMs);
+    deepStrictEqual(trade.loaded.map(({ parent_order_id }) => parent_order_id), ["a"]);
+});
+
+test("invalidates the affected parent and discards its pending response", async (t) => {
     const trade = setup(t);
     trade.list(["a", "b"]);
     trade.complete(trade.requests[1]);
@@ -306,12 +372,15 @@ test("invalidates the affected parent and discards its pending response", (t) =>
 
     trade.complete(trade.requests[0]);
     deepStrictEqual(trade.requestedIds(), ["a", "b", "a"]);
+    await delay(parentOrderDetailBatchMs);
     deepStrictEqual(trade.loaded.map((detail) => detail.parent_order_id), ["b"]);
 
     trade.complete(trade.requests[2]);
     trade.events.shamefullySendNext({ parent_order_id: "a" } as ParentOrderEvent);
     trade.list(["a", "b"]);
     deepStrictEqual(trade.requestedIds(), ["a", "b", "a", "a"]);
+    await delay(parentOrderDetailBatchMs);
+    deepStrictEqual(trade.loaded.map(({ parent_order_id }) => parent_order_id), ["b"]);
 });
 
 test("uses a late acceptance ID to invalidate only the affected cached detail", (t) => {
@@ -333,20 +402,20 @@ test("reconciles on reconnect and ignores responses for removed parents", async 
     trade.complete(trade.requests[0]);
     const listRequestCount = trade.listRequests.length;
     trade.reconnect.shamefullySendNext(null);
-    await new Promise((resolve) => setTimeout(resolve, 550));
+    t.mock.timers.tick(500);
+    await delay(parentOrderDetailBatchMs);
     strictEqual(trade.listRequests.length, listRequestCount + 1);
 
     trade.list(["a"]);
     trade.complete(trade.requests[1]);
     deepStrictEqual(trade.requestedIds(), ["a", "b", "a"]);
-    deepStrictEqual(trade.loaded.map((detail) => detail.parent_order_id), ["a"]);
+    deepStrictEqual(trade.loaded, []);
 
     trade.list(["a", "b"]);
     deepStrictEqual(trade.requestedIds(), ["a", "b", "a", "b"]);
 });
 
 test("coalesces periodic and order-event refreshes until all parent order pages arrive", (t) => {
-    t.mock.timers.enable({apis: ["setInterval"]});
     const trade = setup(t);
     const state = observeState(t, trade.actions, trade.cancellations$);
     const firstPage$ = trade.startList();
@@ -383,7 +452,6 @@ test("coalesces periodic and order-event refreshes until all parent order pages 
 });
 
 test("accumulates several full parent order pages into one ordered list once the poll completes", (t) => {
-    t.mock.timers.enable({ apis: ["setInterval"] });
     const trade = setup(t);
     const state = observeState(t, trade.actions, trade.cancellations$);
     trade.list(["old"]);
@@ -416,7 +484,6 @@ test("accumulates several full parent order pages into one ordered list once the
     })) },
 ].forEach(({ name, page }) => {
     test(`keeps the last complete parent order list when a later page contains ${name}`, (t) => {
-        t.mock.timers.enable({ apis: ["setInterval"] });
         const trade = setup(t);
         const state = observeState(t, trade.actions, trade.cancellations$);
         trade.list(["old"]);
@@ -440,7 +507,6 @@ test("accumulates several full parent order pages into one ordered list once the
 
 ["first", "later"].forEach((stalledPage) => {
     test(`recovers when the ${stalledPage} parent order page times out`, (t) => {
-        t.mock.timers.enable({apis: ["setInterval"]});
         const trade = setup(t);
         const state = observeState(t, trade.actions, trade.cancellations$);
         trade.list(["old"]);
@@ -495,11 +561,15 @@ const observeState = (t: { after: (cleanup: () => void) => void }, actions: Retu
                       cancellations$: Stream<CancellationOutcome>) => {
     let state: State | undefined;
     const subscription = Stream.merge(model(actions), cancellations$.map(cancellationReducer)).subscribe({ next: (reducer) => { state = reducer(state); } });
-    t.after(() => subscription.unsubscribe());
+    t.after(async () => {
+        subscription.unsubscribe();
+        await delay(30);
+    });
     return () => state!;
 };
 
-const setup = (t: { after: (cleanup: () => void) => void }) => {
+const setup = (t: TestContext) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
     const cancellations$ = Stream.create<CancellationOutcome>();
     const events = Stream.create<ParentOrderEvent>();
     const reconnect = Stream.create<null>();
@@ -527,10 +597,12 @@ const setup = (t: { after: (cleanup: () => void) => void }) => {
         if (input.category === "parent-orders") { listRequests.push(input); }
         if (input.category === "parent-orders-page") { pageRequests.push(input); }
     } });
-    const details = actions.onParentOrderLoaded$.subscribe({ next: (detail) => loaded.push(detail) });
-    t.after(() => {
+    const details = actions.onParentOrderDetailsLoaded$.subscribe({ next: (batch) => loaded.push(...batch) });
+    t.after(async () => {
         sink.unsubscribe();
         details.unsubscribe();
+        // Let xstream finish deferred unsubscriptions before the timer mocks reset.
+        await delay(30);
     });
 
     const requestedId = (input: RequestOptions) => new URL(input.url).searchParams.get("parent_order_id")!;

@@ -22,7 +22,7 @@ function setup(t) {
         onMyExecutionCreated$: Stream.never(),
         onOrdersLoaded$: Stream.never(),
         onParentOrderDetailsInvalidated$: Stream.never(),
-        onParentOrderLoaded$: parentOrder$,
+        onParentOrderDetailsLoaded$: parentOrder$.map((order) => [order]),
         onParentOrdersLoaded$: parentOrders$.map((orders) => ({ orders, sequence: 0 })),
         onPositionsLoaded$: Stream.never(),
         onPositionsRefreshFailed$: Stream.never(),

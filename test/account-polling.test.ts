@@ -17,7 +17,7 @@ const pollers = [
             onMyExecutionCreated$: Stream.never(),
             onOrdersLoaded$: Stream.never(),
             onParentOrderDetailsInvalidated$: Stream.never(),
-            onParentOrderLoaded$: Stream.never(),
+            onParentOrderDetailsLoaded$: Stream.never(),
             onPositionsLoaded$: Stream.never(),
             onPositionsRefreshFailed$: Stream.never(),
             onMyOrderChanged$: Stream.never(),

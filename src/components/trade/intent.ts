@@ -32,7 +32,7 @@ export interface Actions {
     onMyOrderChanged$: Stream<null>;
     onOrdersLoaded$: Stream<object[]>;
     onParentOrderDetailsInvalidated$: Stream<string[]>;
-    onParentOrderLoaded$: Stream<ActiveParentOrder>;
+    onParentOrderDetailsLoaded$: Stream<ActiveParentOrder[]>;
     onParentOrdersLoaded$: Stream<{ orders: ActiveParentOrder[]; sequence: number }>;
     onParentOrderListSettled$: Stream<null>;
     parentOrderRequests$: Stream<RequestOptions>;
@@ -131,7 +131,7 @@ export const intent = (sources: Sources, cancellationOutcome$ = Stream.never<Can
         onMyOrderChanged$,
         onOrdersLoaded$: orderLists$.filter((orders): orders is object[] => orders !== ordersCanceled),
         onParentOrderDetailsInvalidated$: details.invalidated$,
-        onParentOrderLoaded$: details.loaded$,
+        onParentOrderDetailsLoaded$: details.loaded$,
         onParentOrdersLoaded$,
         onParentOrderListSettled$: pages.settled$,
         onPositionsLoaded$,

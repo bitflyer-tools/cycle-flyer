@@ -8,11 +8,12 @@ import {deepEqual, doesNotMatch, equal, match, ok} from "node:assert/strict";
 import {EventEmitter, once} from "node:events";
 import {createServer} from "node:http";
 import {test, TestContext} from "node:test";
-import {setImmediate as flush} from "node:timers/promises";
+import {setImmediate as flush, setTimeout as delay} from "node:timers/promises";
 import switchPath from "switch-path";
 import Stream, {MemoryStream} from "xstream";
 import {Sound} from "../src/drivers/soundDriver";
 import {Root, Sinks, Sources} from "../src/components";
+import {parentOrderDetailBatchMs} from "../src/components/trade/parentOrderDetails";
 import {State as TradeState} from "../src/components/trade";
 import {groupSizeStorageKey} from "../src/components/trade/board/intent";
 import {marketFillRefreshMs} from "../src/components/trade/order/marketFillPreview";
@@ -757,7 +758,7 @@ test("records a rejected limit order and permits a retry", (t) => {
 });
 
 test("reports mixed Clear Orders results and stays locked until every request settles", async (t) => {
-    const order = setup(t);
+    const order = setup(t, "0.01", { apis: [] });
     await saveCredentials({ key: "test-key", secret: "test-secret" });
     t.after(() => saveCredentials(null));
     order.respondTo({ url: "https://api.bitflyer.jp/v1/me/getorders", category: "orders", _namespace: ["trade"] }).succeed([
@@ -771,6 +772,7 @@ test("reports mixed Clear Orders results and stays locked until every request se
         parent_order_id: id,
         parameters: [{ condition_type: "STOP", trigger_price: id === "JCO-success" ? 200 : 300 }],
     }));
+    await delay(parentOrderDetailBatchMs);
 
     order.clearOrders();
     order.clearOrders();
@@ -829,6 +831,7 @@ for (const [outcome, status] of [
             parent_order_id: "JCO-stop",
             parameters: [{ condition_type: "STOP", trigger_price: 200 }],
         });
+        await delay(parentOrderDetailBatchMs);
         equal(order.clearOrdersDisabled, false);
 
         order.clearOrders();
@@ -1042,7 +1045,7 @@ test("reports a failed bulk cancellation and keeps the child orders visible", (t
 });
 
 test("keeps a parent order visible when its cancellation times out", async (t) => {
-    const order = setup(t);
+    const order = setup(t, "0.01", { apis: [] });
     await saveCredentials({ key: "test-key", secret: "test-secret" });
     t.after(() => saveCredentials(null));
     order.respondTo({ url: "https://api.bitflyer.jp/v1/me/getparentorders", category: "parent-orders", _namespace: ["trade"] })
@@ -1051,6 +1054,7 @@ test("keeps a parent order visible when its cancellation times out", async (t) =
         parent_order_id: "JCO-timeout",
         parameters: [{ condition_type: "STOP", trigger_price: 200 }],
     });
+    await delay(parentOrderDetailBatchMs);
     deepEqual(flattenStopOrders(order.tradeState.parentStopOrders).map(({ price }) => price), [200]);
 
     order.clearOrders();

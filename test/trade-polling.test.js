@@ -17,6 +17,7 @@ const { outputFiles } = buildSync({
         `export { ${name} as ${component}_${name} } from "./src/components/${directory}/${name}";`);
     }).concat(
       'export { request as board_request } from "./src/components/trade/board/request";',
+      'export { parentOrderDetailBatchMs } from "./src/components/trade/parentOrderDetails";',
       'export { pollResponse } from "./src/components/trade/pollResponse";',
       'export { authorizeRequest, makeHTTPDriver, makeSignedHTTPDriver, unsignedRequests$ } from "./src/drivers/httpDriver";',
       'export { saveCredentials, currentCredentialVersion, initializeCredentials } from "./src/credentials";',
@@ -357,8 +358,14 @@ test('Trade retries a parent-order detail after signing expires and displays its
   const attempts = [];
   const dispatched = [];
   let finishSigning;
+  let flushDetailBatch;
   const renderer = loadComponents({
-    setTimeout, clearTimeout, URL,
+    setTimeout: (callback, delay) => {
+      if (delay !== renderer.parentOrderDetailBatchMs) return setTimeout(callback, delay);
+      flushDetailBatch = callback;
+      return undefined;
+    },
+    clearTimeout, URL,
     window: { bitFlyerCredentials: {
       hasCredentials: async () => true,
       signRest: async (_method, path) => {
@@ -420,6 +427,9 @@ test('Trade retries a parent-order detail after signing expires and displays its
   await tick(5000);
   assert.deepEqual(attempts, ['detail', 'detail']);
   assert.deepEqual(dispatched, ['parent-orders', 'parent-orders', 'parent-orders', 'parent-order']);
+  assert.deepEqual(markerPrices(), []);
+  assert.equal(typeof flushDetailBatch, 'function');
+  flushDetailBatch();
   assert.deepEqual(markerPrices(), [200]);
 
   finishSigning(headers);
