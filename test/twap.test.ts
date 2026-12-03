@@ -51,7 +51,6 @@ test("settles overlapping slices and returns to idle in either response order", 
 
 test("rejects fractional milliseconds and schedules an exact millisecond delay", (context) => {
     const twap = createTwap(context);
-    const periodic = context.mock.method(Stream, "periodic");
     const section = () => twapSection(twap.state, hasApiCredentials()).children! as VNode[];
 
     for (const interval of [0.0005, 1.0015]) {
@@ -63,45 +62,43 @@ test("rejects fractional milliseconds and schedules an exact millisecond delay",
         twap.buy.shamefullySendNext(null);
     }
     strictEqual(twap.requests.length, 0);
-    strictEqual(periodic.mock.callCount(), 0);
 
-    twap.setInterval(1.001);
-    strictEqual(section()[4].text, "0.01 x 2 every 1.001 sec");
+    twap.setInterval(2.007);
+    strictEqual(section()[4].text, "0.01 x 2 every 2.007 sec");
     twap.buy.shamefullySendNext(null);
-    deepStrictEqual(periodic.mock.calls.map(({ arguments: args }) => args), [[1001]]);
     strictEqual(twap.requests.length, 1);
-    context.mock.timers.tick(1000);
+    context.mock.timers.tick(2006);
     strictEqual(twap.requests.length, 1);
     context.mock.timers.tick(1);
     strictEqual(twap.requests.length, 2);
 });
 
-test("withholds a later slice until the earlier slice has been dispatched", (context) => {
-    context.mock.timers.enable({ apis: ["setInterval"] });
-    const start$ = Stream.create<TwapSchedule>();
-    const dispatched$ = Stream.create<{ request: TwapSliceRequest }>();
-    const http = { select: (category: string) => category === "twap-order" ? dispatched$ : Stream.never() } as unknown as HTTPSource;
-    const requests: TwapSliceRequest[] = [];
-    const { requests$ } = twapRequest(
-        { onTwapStarted$: start$, onClickTwapCancelButton$: Stream.never() } as unknown as TwapActions,
-        Stream.of({ size: 0.02, twap: { interval: 1, slices: 2 } } as unknown as State),
-        http,
-    );
-    const subscription = requests$.subscribe({ next: (request) => requests.push(request) });
-    context.after(() => subscription.unsubscribe());
+test("spaces three dispatches after a delayed first signature", (context) => {
+    const twap = createTwap(context, 1, 3, { delayFirstSignature: true });
+    twap.setSize("0.03000002");
+    twap.buy.shamefullySendNext(null);
 
-    start$.shamefullySendNext({ id: Symbol(), side: "BUY" });
-    strictEqual(requests.length, 1);
+    context.mock.timers.tick(2500);
+    strictEqual(twap.requests.length, 1);
+    deepStrictEqual(twap.dispatches, []);
+    twap.dispatch(twap.requests[0]);
+    deepStrictEqual(twap.dispatches, [[2500, 0.01000001]]);
+    context.mock.timers.tick(999);
+    strictEqual(twap.dispatches.length, 1);
+    context.mock.timers.tick(1);
+    deepStrictEqual(twap.dispatches, [[2500, 0.01000001], [3500, 0.01000001]]);
+    context.mock.timers.tick(999);
+    strictEqual(twap.dispatches.length, 2);
+    context.mock.timers.tick(1);
+    deepStrictEqual(twap.dispatches, [[2500, 0.01000001], [3500, 0.01000001], [4500, 0.01]]);
 
-    context.mock.timers.tick(1000);
-    strictEqual(requests.length, 1);
-
-    dispatched$.shamefullySendNext({ request: requests[0] });
-    strictEqual(requests.length, 2);
+    strictEqual(twap.state.twap.remaining, 3);
+    [...twap.requests].reverse().forEach(({ succeed }) => succeed());
+    strictEqual(isRunning(twap.state.twap), false);
 });
 
 test("discards later slices once an earlier slice fails to sign", (context) => {
-    context.mock.timers.enable({ apis: ["setInterval"] });
+    context.mock.timers.enable({ apis: ["setTimeout"] });
     const start$ = Stream.create<TwapSchedule>();
     const http = { select: () => Stream.never() } as unknown as HTTPSource;
     const requests: TwapSliceRequest[] = [];
@@ -123,8 +120,10 @@ test("discards later slices once an earlier slice fails to sign", (context) => {
 
 for (const slices of [1, 2]) {
     test(`settles a ${slices}-slice TWAP when signing the final slice fails`, async (context) => {
-        const twap = createTwap(context, 1, slices, async (request) => {
-            unsignedRequests$.shamefullySendNext(await Promise.resolve(request));
+        const twap = createTwap(context, 1, slices, {
+            rejectFinalSignature: async (request) => {
+                unsignedRequests$.shamefullySendNext(await Promise.resolve(request));
+            },
         });
         twap.buy.shamefullySendNext(null);
         if (slices === 2) {
@@ -304,9 +303,13 @@ test("canStart applies the corporate maximum when the account type is corporate"
 });
 
 const createTwap = (
-    context: TestContext, interval = 1, slices = 2, rejectFinalSignature?: (request: TwapSliceRequest) => void,
+    context: TestContext, interval = 1, slices = 2,
+    { delayFirstSignature = false, rejectFinalSignature }: {
+        delayFirstSignature?: boolean;
+        rejectFinalSignature?: (request: TwapSliceRequest) => void;
+    } = {},
 ) => {
-    context.mock.timers.enable({ apis: ["setInterval"] });
+    context.mock.timers.enable({ apis: ["Date", "setTimeout"] });
     const buy = Stream.create<null>();
     const cancel = Stream.create<null>();
     const sell = Stream.create<null>();
@@ -348,6 +351,11 @@ const createTwap = (
     state$.shamefullySendNext(state);
 
     const requests: Array<ReturnType<typeof fakeResponse>> = [];
+    const dispatches: Array<[number, number]> = [];
+    const dispatch = ({ response$ }: ReturnType<typeof fakeResponse>) => {
+        dispatches.push([Date.now(), JSON.parse(response$.request.send as string).size]);
+        responses$.shamefullySendNext(response$);
+    };
     const request = scheduler.requests$.subscribe({
         next: (input) => {
             if (rejectFinalSignature && requests.length === slices - 1) {
@@ -356,12 +364,12 @@ const createTwap = (
             }
             const pending = fakeResponse(input);
             requests.push(pending);
-            responses$.shamefullySendNext(pending.response$);
+            if (!delayFirstSignature || requests.length > 1) { dispatch(pending); }
         },
     });
     context.after(() => { request.unsubscribe(); reducer.unsubscribe(); });
     return {
-        actions, state$, buy, cancel, sell, marketBuy, marketSell, requests,
+        actions, state$, buy, cancel, sell, marketBuy, marketSell, requests, dispatches, dispatch,
         setSize: (value: string) => inputs["#size-input"].shamefullySendNext({target: {value}}),
         setInterval: (value: number) => inputs["#twap-interval-input"].shamefullySendNext({target: {value: String(value)}}),
         setSlices: (value: number) => inputs["#twap-slices-input"].shamefullySendNext({target: {value: String(value)}}),

@@ -7,8 +7,9 @@ export const canClearOrders = (state: State): boolean =>
         || Boolean(state.parentOrderClearError));
 
 export const canClearPosition = (state: State): boolean =>
-    !state.isOrdering && !state.positionClosePending
+    !state.isOrdering && !state.positionClosePending && !state.positionStale
     && meetsOrderSizeLimit(Math.abs(state.position.size), state.accountType)
+    && state.positionExpiresAt !== undefined && Date.now() < state.positionExpiresAt
     && state.positionCredentialVersion === currentCredentialVersion();
 
 export const isValidOrderSize = (state: State): boolean =>
