@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const { existsSync } = require('node:fs');
-const { mkdir, mkdtemp, rm, writeFile } = require('node:fs/promises');
+const { copyFile, mkdir, mkdtemp, rm, writeFile } = require('node:fs/promises');
 const { createRequire } = require('node:module');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
@@ -21,6 +22,25 @@ test('the lockfile only resolves patched glob versions', () => {
       `${path} resolves affected glob ${version}`,
     );
   });
+});
+
+test('postinstall skips makers whose optional installers are absent', async (t) => {
+  const work = await mkdtemp(join(tmpdir(), 'cycle-flyer-postinstall-'));
+  t.after(() => rm(work, { recursive: true, force: true }));
+  const scripts = join(work, 'scripts');
+  await mkdir(scripts);
+  const script = join(scripts, 'patch-electron-makers.js');
+  await copyFile(join(__dirname, '../scripts/patch-electron-makers.js'), script);
+
+  await Promise.all(
+    ['deb', 'rpm', 'squirrel'].map(async (name) => {
+      const maker = join(work, 'node_modules', '@electron-forge', `maker-${name}`);
+      await mkdir(maker, { recursive: true });
+      await writeFile(join(maker, 'index.js'), '');
+    }),
+  );
+
+  execFileSync(process.execPath, [script], { cwd: work });
 });
 
 test('the Debian installer can locate resources and read metadata from an ASAR', async (t) => {
