@@ -6,8 +6,8 @@
   "scripts": {
     "build": "node fuse",
     "format:check": "npm run format -- --check",
-    "format": "prettier --single-quote \".github/**/*.yml\" package.json tsconfig.json now.json \"srcElectron/**/*.js\" fuse.js fuse.dev.js fuse.config.js forge.config.js scripts/patch-node-gyp.js",
-    "lint": "eslint --max-warnings 0 \"src/**/*.ts\" \"srcElectron/**/*.js\" fuse.js fuse.dev.js fuse.config.js forge.config.js scripts/patch-node-gyp.js",
+    "format": "prettier --single-quote \".github/**/*.yml\" package.json tsconfig.json now.json \"srcElectron/**/*.js\" fuse.js fuse.dev.js fuse.config.js forge.config.js scripts/patch-node-gyp.js scripts/patch-electron-makers.js",
+    "lint": "eslint --max-warnings 0 \"src/**/*.ts\" \"srcElectron/**/*.js\" fuse.js fuse.dev.js fuse.config.js forge.config.js scripts/patch-node-gyp.js scripts/patch-electron-makers.js",
     "typecheck": "tsc --noEmit",
     "test": "npm run test:bundle && node --test \"test/*.test.js\" \"test/*.test.mjs\" test/position.test.cjs \"out/tests/*.test.cjs\" out/tests/boardSynchronization.cjs",
     "test:bundle": "esbuild test/account-polling.test.ts test/board-merge.test.ts test/boardSynchronization.ts test/clearOrders.test.ts test/executions.test.ts test/ifdoco-orders.test.cjs test/ifdocoOrder.test.ts test/notificationDriver.test.ts test/order-validation.test.ts test/orderSubmission.test.ts test/parentOrderDetails.test.ts test/price-alert.test.cjs test/recentTrades.test.ts test/setting.test.ts test/soundDriver.test.ts test/trade-stop-orders.test.cjs test/twap.test.ts --bundle --packages=external --sourcemap=inline --platform=node --define:window=undefined --banner:js=\"globalThis.window = undefined;\" --loader:.styl=empty --outdir=out/tests --out-extension:.js=.cjs && esbuild test/board.test.ts test/tradeHistory.test.ts --bundle --packages=external --sourcemap=inline --platform=node --banner:js=\"globalThis.window = {};\" --outdir=out/tests --out-extension:.js=.cjs",
@@ -16,7 +16,7 @@
     "start:electron": "npm run build && electron-forge start",
     "package": "npm run build && electron-forge package",
     "make": "npm run build && electron-forge make",
-    "postinstall": "node scripts/patch-node-gyp.js"
+    "postinstall": "node scripts/patch-node-gyp.js && node scripts/patch-electron-makers.js"
   },
   "author": "unhappychoice",
   "license": "MIT",
@@ -65,7 +65,11 @@
     "minimatch@>=5.0.0 <5.1.8": "5.1.9",
     "minimatch@>=9.0.0 <9.0.7": "9.0.9",
     "compression": "^1.8.2",
-    "glob@>=9.0.0 <=14.0.1": "^14.0.2",
+    "glob@<14.0.6": "^14.0.6",
+    "@electron/asar": "$@electron/asar",
+    "temp@0.9.4": {
+      "rimraf": "^6.1.4"
+    },
     "ws@8.x": "^8.23.1",
     "node-gyp": "12.4.0"
   }
