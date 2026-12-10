@@ -50,7 +50,7 @@
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "http-proxy-middleware": "^4.2.1",
-    "js-yaml": "^5.5.0",
+    "js-yaml": "^5.5.1",
     "prettier": "^3.10.2",
     "serve": "latest",
     "typescript": "^6.0.3",
