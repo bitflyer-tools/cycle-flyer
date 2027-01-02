@@ -18,7 +18,7 @@ test('the lockfile only resolves patched glob versions', () => {
   globs.forEach(([path, { version }]) => {
     const [major, minor, patch] = version.split('.').map(Number);
     assert.ok(
-      major > 14 || (major === 14 && (minor > 0 || patch >= 6)),
+      major > 15 || (major === 15 && (minor > 0 || patch >= 14)),
       `${path} resolves affected glob ${version}`,
     );
   });
